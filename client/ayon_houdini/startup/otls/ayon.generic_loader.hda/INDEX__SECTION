@@ -1,7 +1,7 @@
 Operator:     ayon::generic_loader::1.0
 Label:        AYON Generic Loader
 Path:         oplib:/ayon::Object/generic_loader::1.0?ayon::Object/generic_loader::1.0
-Icon:         opdef:/ayon::Object/generic_loader::1.0?IconImage
+Icon:         opdef:/ayon::Object/generic_loader::1.0?AYON_icon.svg
 Table:        Object
 License:      
 Extra:        
@@ -15,7 +15,7 @@ Modified:     Mon Jul 20 18:58:02 2026
 Operator:     ayon::generic_loader::1.0
 Label:        AYON Generic Loader
 Path:         oplib:/ayon::Sop/generic_loader::1.0?ayon::Sop/generic_loader::1.0
-Icon:         opdef:/ayon::Sop/generic_loader::1.0?IconImage
+Icon:         opdef:/ayon::Sop/generic_loader::1.0?AYON_icon.svg
 Table:        Sop
 License:      
 Extra:        inputcolors='0 ' outputcolors='1 "RGB 0.700195 0.700195 0.700195" ' 
@@ -29,7 +29,7 @@ Modified:     Mon Jul 20 18:59:22 2026
 Operator:     ayon::generic_loader::1.0
 Label:        AYON Generic Loader
 Path:         oplib:/ayon::Lop/generic_loader::1.0?ayon::Lop/generic_loader::1.0
-Icon:         opdef:/ayon::Lop/generic_loader::1.0?IconImage
+Icon:         opdef:/ayon::Lop/generic_loader::1.0?AYON_icon.svg
 Table:        Lop
 License:      
 Extra:        
