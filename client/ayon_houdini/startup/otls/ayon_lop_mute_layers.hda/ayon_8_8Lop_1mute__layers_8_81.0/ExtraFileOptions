@@ -1,22 +1,3 @@
 {
-    "AYON_icon.svg/Cursor":{
-		"type":"intarray",
-		"value":[0,0]
-	},
-	"AYON_icon.svg/IsExpr":{
-		"type":"bool",
-		"value":false
-	},
-	"AYON_icon.svg/IsPython":{
-		"type":"bool",
-		"value":false
-	},
-	"AYON_icon.svg/IsScript":{
-		"type":"bool",
-		"value":false
-	},
-	"AYON_icon.svg/Source":{
-		"type":"string",
-		"value":"AYON_icon.svg"
-	}
+
 }
