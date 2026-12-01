@@ -42,8 +42,8 @@ class ValidateUSDRenderTiles(plugin.HoudiniInstancePlugin,
         if not rop.evalParm("husk_tile"):
             return
 
-        creator_attributes = instance.data.get("creator_attributes", {})
-        if creator_attributes.get("render_target") == "local_no_render":
+        creator_attributes = instance.data["creator_attributes"]
+        if creator_attributes["render_target"] == "local_no_render":
             # Nothing is rendered.
             return
 
@@ -70,8 +70,13 @@ class ValidateUSDRenderTiles(plugin.HoudiniInstancePlugin,
             # Karma's image filters: a JSON list of [name, options].
             attr = render_settings.GetPrim().GetAttribute(
                 "karma:global:imagefilter")
-            filters = json.loads(attr.Get() or "[]") if attr else []
-            if any(name == "denoise" for name, _ in filters):
+            values = []
+            if attr:
+                values = [attr.Get()] + [
+                    attr.Get(t) for t in attr.GetTimeSamples()]
+            if any(name == "denoise"
+                   for value in values
+                   for name, _ in json.loads(value or "[]")):
                 invalid.append(
                     "The denoiser runs on each tile on its own: turn it off "
                     "on {}.".format(render_settings.GetPath())
