@@ -6,11 +6,10 @@ Contents.gz	Contents.gz
 TypePropertiesOptions	TypePropertiesOptions
 Tools.shelf	Tools.shelf
 Help	Help
-IconImage	IconImage
 MessageNodes	MessageNodes
 PythonModule	PythonModule
 OnCreated	OnCreated
 OnNameChanged	OnNameChanged
 OnLoaded	OnLoaded
 ExtraFileOptions	ExtraFileOptions
-AYON__icon.png	AYON_icon.png
+AYON__icon.svg	AYON_icon.svg
