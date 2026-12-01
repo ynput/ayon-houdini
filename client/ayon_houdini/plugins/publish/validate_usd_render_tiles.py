@@ -67,16 +67,21 @@ class ValidateUSDRenderTiles(plugin.HoudiniInstancePlugin,
 
         render_settings = instance.data.get("rendersettings")
         if render_settings:
-            # Karma's image filters: a JSON list of [name, options].
+            # Karma's image filters, as JSON: one [name, options] filter or
+            # a list of them.
             attr = render_settings.GetPrim().GetAttribute(
                 "karma:global:imagefilter")
             values = []
             if attr:
                 values = [attr.Get()] + [
                     attr.Get(t) for t in attr.GetTimeSamples()]
-            if any(name == "denoise"
-                   for value in values
-                   for name, _ in json.loads(value or "[]")):
+            filters = []
+            for value in values:
+                value = json.loads(value or "[]")
+                if value and isinstance(value[0], str):
+                    value = [value]
+                filters.extend(value)
+            if any(name == "denoise" for name, _ in filters):
                 invalid.append(
                     "The denoiser runs on each tile on its own: turn it off "
                     "on {}.".format(render_settings.GetPath())
