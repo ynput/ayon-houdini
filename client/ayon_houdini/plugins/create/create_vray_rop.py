@@ -17,6 +17,7 @@ class CreateVrayROP(plugin.RenderLegacyProductTypeCreator):
     product_type = product_base_type
     icon = "magic"
     ext = "exr"
+    extra_instance_data_keys = ("RenderElement",)
 
     # Default render target
     render_target = "farm_split"

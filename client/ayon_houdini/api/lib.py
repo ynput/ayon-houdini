@@ -545,22 +545,22 @@ def read_parameters(node, names):
     Unlike :func:`read`, this intentionally does not iterate over all spare
     parameters. This is useful for nodes that contain both AYON metadata and
     arbitrary Houdini/HDA parameters whose values may not be serializable.
+    Names that do not exist on the node are skipped.
 
     Args:
         node (hou.Node): Houdini node.
         names (Iterable[str]): Parameter names to read.
 
     Returns:
-        dict: Values of the requested spare parameters that exist on the node.
+        dict: Values of the requested parameters that exist on the node.
     """
     data = {}
     if not node:
         return data
 
-    names = set(names)
-    for parameter in node.spareParms():
-        name = parameter.name()
-        if name not in names:
+    for name in names:
+        parameter = node.parm(name)
+        if parameter is None:
             continue
 
         value = parameter.eval()
