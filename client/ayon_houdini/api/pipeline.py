@@ -103,6 +103,7 @@ def to_license_workfile_path(path):
 
 class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
     name = "houdini"
+    supports_new_workfile = True
 
     def __init__(self):
         super(HoudiniHost, self).__init__()
@@ -230,6 +231,9 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
             log.warning(exc)
 
         return filepath
+
+    def create_new_workfile(self, new_workfile_context):
+        hou.hipFile.clear(suppress_save_prompt=True)
 
     def get_current_workfile(self):
         current_filepath = hou.hipFile.path()
