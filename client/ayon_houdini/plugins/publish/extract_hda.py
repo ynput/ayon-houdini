@@ -5,9 +5,10 @@ import tempfile
 
 import hou
 import pyblish.api
+from ayon_api.utils import create_entity_id
 
 from ayon_core.pipeline import PublishError
-from ayon_houdini.api import plugin
+from ayon_houdini.api import lib, plugin
 
 
 @contextlib.contextmanager
@@ -40,13 +41,15 @@ class ExtractHDA(plugin.HoudiniExtractorPlugin):
         hda_def.setOptions(hda_options)
 
         hda_file_path = hda_def.libraryFilePath()
+        is_embedded = hda_file_path == "Embedded"
+        if is_embedded:
+            file_name = "{}.hda".format(hda_node.name())
+        else:
+            file_name = os.path.basename(hda_file_path)
 
-        # if the HDA is embedded, we need to save it so that it can be copied
-        # to the staging and publish directories
-        if hda_file_path == "Embedded":
-            _, hda_file_path = tempfile.mkstemp(suffix=".hda")
-
-            instance.context.data["cleanupFullPaths"].append(hda_file_path)
+        staging_dir = tempfile.mkdtemp(prefix="ayon_hda_")
+        instance.context.data["cleanupFullPaths"].append(staging_dir)
+        publish_file_path = os.path.join(staging_dir, file_name)
 
         with revert_original_parm_template_group(hda_node):
             # Remove our own custom parameters so that if the HDA definition
@@ -69,19 +72,59 @@ class ExtractHDA(plugin.HoudiniExtractorPlugin):
             hda_node.setParmTemplateGroup(parm_group)
 
             # Save the HDA file
-            hda_def.save(hda_file_path, hda_node, hda_options)
+            if not is_embedded:
+                hda_def.save(hda_file_path, hda_node, hda_options)
+            hda_def.save(publish_file_path, hda_node, hda_options)
+
+        representation_id = create_entity_id()
+        self._store_container_parms(
+            publish_file_path,
+            {
+                "project_name": instance.context.data["projectName"],
+                "representation": representation_id,
+            },
+        )
 
         if "representations" not in instance.data:
             instance.data["representations"] = []
 
-        file = os.path.basename(hda_file_path)
-        staging_dir = os.path.dirname(hda_file_path)
-        self.log.debug(f"Using HDA from {hda_file_path}")
+        self.log.debug(f"Using HDA from {publish_file_path}")
 
         representation = {
+            "id": representation_id,
             'name': 'hda',
             'ext': 'hda',
-            'files': file,
+            'files': file_name,
             "stagingDir": staging_dir,
         }
         instance.data["representations"].append(representation)
+
+    def _store_container_parms(self, hda_file_path, data):
+        """Store container data as parms on the HDA definition in the file.
+
+        Because the parms are part of the HDA definition, their values change
+        along with the definition when it is switched, e.g. to another
+        published version.
+
+        Args:
+            hda_file_path (str): HDA file with a single definition.
+            data (dict[str, str]): Parm names and their values.
+        """
+        definition = hou.hda.definitionsInFile(hda_file_path)[0]
+        parm_group = definition.parmTemplateGroup()
+        new_templates = []
+        for key, value in data.items():
+            template = lib.get_template_from_value(key, value)
+            if parm_group.find(key):
+                parm_group.replace(key, template)
+            else:
+                new_templates.append(template)
+
+        if new_templates:
+            parm_group.append(
+                hou.FolderParmTemplate(
+                    "ayon_extra", "Extra", parm_templates=new_templates
+                )
+            )
+        # Backups would end up next to the published file.
+        definition.setParmTemplateGroup(parm_group, create_backup=False)

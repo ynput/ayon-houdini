@@ -102,8 +102,8 @@ class HdaLoader(plugin.HoudiniLoader):
             lib.imprint(hda_node, fallback, update=True)
 
         # Move the spare 'Extra' AYON parameter folder to the back. A folder
-        # that is part of the HDA definition must not be touched; the
-        # integrator already appends it at the end.
+        # that is part of the HDA definition must not be touched; ExtractHDA
+        # already appends it at the end.
         if definition_parms.findFolder("Extra") is None:
             parm_group = hda_node.parmTemplateGroup()
             parm_folder = parm_group.findFolder("Extra")
