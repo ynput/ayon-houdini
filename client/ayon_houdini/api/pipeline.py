@@ -37,6 +37,18 @@ from ayon_core.lib import (
     env_value_to_bool,
 )
 
+# TODO: Import directly once 'package.py' requires an ayon-core version
+#   with task in-use notification (ynput/ayon-core#2160). Until then the
+#   addon also works with older ayon-core versions.
+try:
+    from ayon_core.pipeline.workfile.task_usage import (
+        install_task_usage_tracker,
+    )
+    from ayon_core.tools.task_in_use import install_task_in_use_notifier
+    HAS_TASK_IN_USE = True
+except ImportError:
+    HAS_TASK_IN_USE = False
+
 from .lib import JSON_PREFIX
 
 
@@ -173,6 +185,13 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
                     lambda: host_tools.show_workfiles(
                         parent=hou.qt.mainWindow()
                     )
+                )
+            if HAS_TASK_IN_USE:
+                install_task_in_use_notifier()
+                # Deferred after the workfile of the launch is loaded, the
+                #   notice can offer to save a new version of it
+                hdefereval.executeDeferred(
+                    lambda: install_task_usage_tracker(self)
                 )
 
     def workfile_has_unsaved_changes(self):
