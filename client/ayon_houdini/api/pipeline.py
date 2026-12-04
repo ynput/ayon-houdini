@@ -41,12 +41,15 @@ from ayon_core.lib import (
 #   with task in-use notification (ynput/ayon-core#2160). Until then the
 #   addon also works with older ayon-core versions.
 try:
+    from ayon_core.host import ITaskInUseHost
     from ayon_core.pipeline.workfile.task_usage import (
         install_task_usage_tracker,
     )
-    from ayon_core.tools.task_in_use import install_task_in_use_notifier
     HAS_TASK_IN_USE = True
 except ImportError:
+    class ITaskInUseHost:
+        """Interface is not available in older ayon-core versions."""
+
     HAS_TASK_IN_USE = False
 
 from .lib import JSON_PREFIX
@@ -113,7 +116,9 @@ def to_license_workfile_path(path):
     return os.path.splitext(path)[0] + get_license_workfile_extension()
 
 
-class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
+class HoudiniHost(
+    HostBase, IWorkfileHost, ILoadHost, IPublishHost, ITaskInUseHost
+):
     name = "houdini"
 
     def __init__(self):
@@ -187,7 +192,6 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
                     )
                 )
             if HAS_TASK_IN_USE:
-                install_task_in_use_notifier()
                 # Deferred after the workfile of the launch is loaded, the
                 #   notice can offer to save a new version of it
                 hdefereval.executeDeferred(
