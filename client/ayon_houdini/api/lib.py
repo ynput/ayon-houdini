@@ -1863,7 +1863,8 @@ def save_slapcomp_to_file(
             )
         raise
 
-    copnet.geometry().saveToFile(filepath)
+    with update_mode_context(hou.updateMode.AutoUpdate):
+        copnet.geometry().saveToFile(filepath)
 
     # Clean up.
     sopnet.destroy()

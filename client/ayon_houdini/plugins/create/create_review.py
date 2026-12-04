@@ -94,7 +94,9 @@ class CreateReview(plugin.HoudiniCreator):
                         "camera": camera or "",
                     })
                 elif node.type().category().name() == "Lop":
-                    for prim in node.stage().Traverse():
+                    with lib.update_mode_context(hou.updateMode.AutoUpdate):
+                        stage = node.stage()
+                    for prim in stage.Traverse():
                         if prim.GetTypeName() == "Camera":
                             camera = prim.GetPath().pathString
                             break
