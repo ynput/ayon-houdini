@@ -5,7 +5,7 @@ import pyblish.api
 from ayon_core.pipeline import PublishValidationError
 
 from ayon_houdini.api import plugin
-from ayon_houdini.api.lib import node_matches_filter
+from ayon_houdini.api.lib import node_matches_filter, update_mode_context
 
 
 class ValidateSceneReview(plugin.HoudiniInstancePlugin):
@@ -71,7 +71,8 @@ class ValidateSceneReview(plugin.HoudiniInstancePlugin):
             lop_path = rop_node.parm("loppath").evalAsString()
             camera_path = rop_node.parm("cameraprim").evalAsString()
 
-            stage = hou.node(lop_path).stage()
+            with update_mode_context(hou.updateMode.AutoUpdate):
+                stage = hou.node(lop_path).stage()
             camera_prim = stage.GetPrimAtPath(camera_path)
 
             if not camera_prim or not camera_prim.IsValid():
