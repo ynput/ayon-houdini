@@ -91,13 +91,15 @@ class ExtractHDA(plugin.HoudiniExtractorPlugin):
         self.log.debug(f"Using HDA from {publish_file_path}")
 
         representation = {
-            "id": representation_id,
             'name': 'hda',
             'ext': 'hda',
             'files': file_name,
             "stagingDir": staging_dir,
         }
         instance.data["representations"].append(representation)
+        instance.data.setdefault("representationIds", {})[
+            representation["name"]
+        ] = representation_id
 
     def _store_container_parms(self, hda_file_path, data):
         """Store container data as parms on the HDA definition in the file.
