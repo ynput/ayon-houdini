@@ -1,7 +1,12 @@
 import os
+
+import hou
 import pyblish.api
 
 from ayon_core.pipeline import publish, PublishError
+from ayon_core.pipeline.colorspace import (
+    get_colorspace_settings_from_publish_context,
+)
 from ayon_houdini.api import plugin
 from ayon_houdini.api.lib import splitext, format_as_collections
 
@@ -118,6 +123,37 @@ class ExtractOpenGLAndFlipbook(ExtractROP,
             "preview": True,
             "camera_name": instance.data.get("review_camera")
         })
+        self.set_rop_colorspace_data(instance, representation)
+
+    def set_rop_colorspace_data(self,
+                                instance: pyblish.api.Instance,
+                                representation: dict):
+        """Describe the ROP's OCIO color correction in `colorspaceData`.
+
+        With 'LUT and Gamma' the pixels are not OCIO managed, so no
+        `colorspaceData` is set.
+        """
+        rop_node = hou.node(instance.data["instance_node"])
+        colorcorrect = rop_node.parm("colorcorrect").evalAsString()
+        if colorcorrect == "ocio":
+            self.set_representation_colorspace(
+                representation, instance.context,
+                colorspace=rop_node.evalParm("ociocolorspace")
+            )
+        elif colorcorrect == "ocioview":
+            config_data, _ = get_colorspace_settings_from_publish_context(
+                instance.context.data
+            )
+            if not config_data:
+                return
+            representation["colorspaceData"] = {
+                # The display/view pair describes the pixels. The empty
+                # colorspace is kept for consumers that require the key.
+                "colorspace": "",
+                "display": rop_node.evalParm("ociodisplay"),
+                "view": rop_node.evalParm("ocioview"),
+                "config": config_data,
+            }
 
 
 class ExtractComposite(ExtractROP,
