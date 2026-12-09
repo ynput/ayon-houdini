@@ -11,14 +11,22 @@ from ayon_houdini.api import plugin
 from ayon_houdini.api.lib import update_mode_context
 
 
+def cook(node, **kwargs):
+    """Cook the node, leaving cook errors to be read from `node.errors()`."""
+    try:
+        node.cook(**kwargs)
+    except hou.OperationFailed:
+        pass
+
+
 def cook_in_range(node, start, end):
     current = hou.intFrame()
     with update_mode_context(hou.updateMode.AutoUpdate):
         if start <= current <= end:
             # Allow cooking current frame since we're in frame range
-            node.cook(force=False)
+            cook(node, force=False)
         else:
-            node.cook(force=False, frame_range=(start, start))
+            cook(node, force=False, frame_range=(start, start))
 
 
 def get_errors(node):
@@ -30,7 +38,7 @@ def get_errors(node):
     """
     if node.errors() and node.needsToCook():
         with update_mode_context(hou.updateMode.AutoUpdate):
-            node.cook()
+            cook(node)
 
     return node.errors()
 
