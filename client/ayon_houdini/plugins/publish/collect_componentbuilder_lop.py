@@ -7,6 +7,7 @@ import pyblish.api
 
 from ayon_core.pipeline import AYONPyblishPluginMixin, PublishError
 from ayon_houdini.api import plugin
+from ayon_houdini.api.lib import update_mode_context
 
 import hou
 from pxr import Sdf, UsdUtils
@@ -57,7 +58,8 @@ class CollectComponentBuilderLOPs(plugin.HoudiniInstancePlugin,
         # TODO: Do we want this? or use existing frames? Usually a Collector
         #  should not 'extract' but in this case we need the resulting USD
         #  file.
-        node.cook(force=True)  # required to clear existing errors
+        with update_mode_context(hou.updateMode.AutoUpdate):
+            node.cook(force=True)  # required to clear existing errors
         node.parm("execute").pressButton()
 
         errors = node.errors()

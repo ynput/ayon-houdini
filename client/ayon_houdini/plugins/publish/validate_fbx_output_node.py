@@ -9,7 +9,7 @@ from ayon_houdini.api.action import (
     SelectROPAction,
 )
 from ayon_houdini.api import plugin
-from ayon_houdini.api.lib import get_obj_node_output
+from ayon_houdini.api.lib import get_obj_node_output, update_mode_context
 import hou
 
 
@@ -124,7 +124,8 @@ class ValidateFBXOutputNode(plugin.HoudiniInstancePlugin,
                 continue
 
             frame = instance.data.get("frameStart", 0)
-            geo = sop_node.geometryAtFrame(frame)
+            with update_mode_context(hou.updateMode.AutoUpdate):
+                geo = sop_node.geometryAtFrame(frame)
             if len(geo.iterPrims()) == 0:
                 invalid.append(sop_node)  # empty_geometry
                 cls.log.error(
