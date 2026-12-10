@@ -135,14 +135,15 @@ class ExtractOpenGLAndFlipbook(ExtractROP,
         """
         rop_node = hou.node(instance.data["instance_node"])
         colorcorrect = rop_node.parm("colorcorrect").evalAsString()
+        context = instance.context
         if colorcorrect == "ocio":
             self.set_representation_colorspace(
-                representation, instance.context,
+                representation, context,
                 colorspace=rop_node.evalParm("ociocolorspace")
             )
         elif colorcorrect == "ocioview":
             config_data, _ = get_colorspace_settings_from_publish_context(
-                instance.context.data
+                context.data
             )
             if not config_data:
                 return
