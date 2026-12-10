@@ -18,6 +18,7 @@ class CreateReview(plugin.HoudiniCreator):
     icon = "video-camera"
     review_color_space = ""
     node_type = "opengl"
+    extra_instance_data_keys = ("imageFormat", "keepImages")
 
     # Default render target
     render_target = "local"
