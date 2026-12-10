@@ -214,11 +214,12 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
     def get_instance_data_keys(self):
         """Return the parameter names to read from the instance node.
 
-        Returns:
-            tuple[str, ...]: Parameter names.
+        Yields:
+            str: Parameter name.
 
         """
-        return self.instance_data_keys + self.extra_instance_data_keys
+        yield from self.instance_data_keys
+        yield from self.extra_instance_data_keys
 
     def create(self, product_name, instance_data, pre_create_data):
         try:
