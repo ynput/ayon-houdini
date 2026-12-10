@@ -32,6 +32,12 @@ class CreateVrayROP(plugin.RenderLegacyProductTypeCreator):
 
         instance_data.update({"node_type": "vray_renderer"})
 
+        # Store the setting before HoudiniCreator.create() snapshots and
+        # imprints the instance data on the node.
+        instance_data["RenderElement"] = pre_create_data.get(
+            "render_element_enabled", True
+        )
+
         instance = super(CreateVrayROP, self).create(
             product_name,
             instance_data,
@@ -79,7 +85,6 @@ class CreateVrayROP(plugin.RenderLegacyProductTypeCreator):
             })
 
         # Enable render element
-        instance_data["RenderElement"] = pre_create_data.get("render_element_enabled")         # noqa
         if pre_create_data.get("render_element_enabled", True):
             re_rop = instance_node.parent().createNode(
                 "vray_render_channels",
