@@ -4,12 +4,14 @@ from ayon_houdini.api import plugin
 from ayon_core.lib import BoolDef, EnumDef, NumberDef
 
 
-class CreateKarmaROP(plugin.HoudiniCreator):
+class CreateKarmaROP(plugin.RenderLegacyProductTypeCreator):
     """Karma ROP"""
     identifier = "io.openpype.creators.houdini.karma_rop"
     label = "Karma ROP"
-    product_type = "karma_rop"
+    product_base_type = "render"
+    product_type = product_base_type
     icon = "magic"
+    description = "Create Karma ROP for rendering with Karma"
 
     # Default render target
     render_target = "farm"
@@ -33,29 +35,9 @@ class CreateKarmaROP(plugin.HoudiniCreator):
 
         instance_node = hou.node(instance.get("instance_node"))
 
-        ext = pre_create_data.get("image_format")
-
-        renders_dir = hou.text.expandString("$HIP/pyblish/renders/")
-        filepath = f"{renders_dir}{product_name}/{product_name}.$F4.{ext}"
-        checkpoint = "{cp_dir}{product_name}.$F4.checkpoint".format(
-            cp_dir=hou.text.expandString("$HIP/pyblish/"),
-            product_name=product_name
-        )
-
-        usd_directory = "{usd_dir}{product_name}_$RENDERID".format(
-            usd_dir=hou.text.expandString("$HIP/pyblish/renders/usd_renders/"),     # noqa
-            product_name=product_name
-        )
-
         parms = {
             # Render Frame Range
             "trange": 1,
-            # Karma ROP Setting
-            "picture": filepath,
-            # Karma Checkpoint Setting
-            "productName": checkpoint,
-            # USD Output Directory
-            "savetodirectory": usd_directory,
         }
 
         res_x = pre_create_data.get("res_x")
@@ -84,9 +66,22 @@ class CreateKarmaROP(plugin.HoudiniCreator):
 
         instance_node.setParms(parms)
 
-        # Lock some Avalon attributes
-        to_lock = ["productType", "id"]
+        # Lock some AYON attributes
+        to_lock = ["productType", "productBaseType", "id"]
         self.lock_parameters(instance_node, to_lock)
+
+    def set_node_staging_dir(
+            self, node, staging_dir, instance, pre_create_data):
+        node.setParms({
+            # Karma ROP Setting
+            # keep dynamic link to product name in file paths.
+            "picture": f"{staging_dir}"
+                       f"/$OS.$F4.{pre_create_data['image_format']}",
+            # Karma Checkpoint Setting
+            "productName": f"{staging_dir}/checkpoint/$OS.$F4.checkpoint",
+            # USD Output Directory
+            "savetodirectory": f"{staging_dir}/usd/$OS_$RENDERID"
+        })
 
     def get_instance_attr_defs(self):
         """get instance attribute definitions.
@@ -139,3 +134,6 @@ class CreateKarmaROP(plugin.HoudiniCreator):
                     default=False),
         ]
         return attrs + self.get_instance_attr_defs()
+
+    def get_publish_families(self):
+        return ["render", "karma_rop"]

@@ -1,9 +1,12 @@
+from __future__ import annotations
+from typing import Any
 import hou
 
 from ayon_core.pipeline import registered_host
 from ayon_core.pipeline.workfile.workfile_template_builder import (
     AbstractTemplateBuilder,
-    PlaceholderPlugin
+    PlaceholderPlugin,
+    PlaceholderItem,
 )
 from ayon_core.tools.workfile_template_build import (
     WorkfileBuildPlaceholderDialog,
@@ -12,8 +15,10 @@ from ayon_core.tools.utils import show_message_dialog
 
 from .lib import (
     imprint,
+    read,
     lsattr,
-    get_main_window
+    get_main_window,
+    disconnect_node
 )
 from .plugin import HoudiniCreator
 
@@ -21,7 +26,7 @@ from .plugin import HoudiniCreator
 class HoudiniTemplateBuilder(AbstractTemplateBuilder):
     """Concrete implementation of AbstractTemplateBuilder for Houdini"""
 
-    def resolve_template_path(self, path, fill_data):
+    def resolve_template_path(self, path, fill_data=None):
         """Allows additional resolving over the template path using custom
         integration methods, like Houdini's expand string functionality.
 
@@ -62,8 +67,11 @@ class HoudiniPlaceholderPlugin(PlaceholderPlugin):
 
     Inherited classes must still implement `populate_placeholder`
     """
+    skip_discovery = True
 
-    def get_placeholder_node_name(self, placeholder_data):
+    attr_prefix: str = "AYON_placeholder_"
+
+    def get_placeholder_node_name(self, placeholder_data) -> str:
         return self.identifier.replace(".", "_")
 
     def create_placeholder_node(self, node_name=None):
@@ -91,21 +99,22 @@ class HoudiniPlaceholderPlugin(PlaceholderPlugin):
         HoudiniCreator.customize_node_look(placeholder_node)
 
         placeholder_data["plugin_identifier"] = self.identifier
+        self._imprint(placeholder_node, placeholder_data)
 
-        imprint(placeholder_node, placeholder_data)
-
-    def collect_scene_placeholders(self):
+    def collect_scene_placeholders(self) -> list[hou.Node]:
         # Read the cache by identifier
         placeholder_nodes = self.builder.get_shared_populate_data(
             self.identifier
         )
         if placeholder_nodes is None:
-            placeholder_nodes = []
 
-            nodes = lsattr("plugin_identifier", self.identifier)
-
-            for node in nodes:
-                placeholder_nodes.append(node)
+            placeholder_nodes = lsattr(self.attr_prefix + "plugin_identifier",
+                                       self.identifier)
+            if self.attr_prefix:
+                # Backwards compatibility: support cases without attr prefix
+                placeholder_nodes.extend(
+                    lsattr("plugin_identifier", self.identifier)
+                )
 
             # Set the cache by identifier
             self.builder.set_shared_populate_data(
@@ -114,9 +123,21 @@ class HoudiniPlaceholderPlugin(PlaceholderPlugin):
 
         return placeholder_nodes
 
+    def collect_placeholders(self) -> list[PlaceholderItem]:
+        output = []
+        placeholder_nodes = self.collect_scene_placeholders()
+
+        for node in placeholder_nodes:
+            placeholder_data = self._read(node)
+            output.append(
+                PlaceholderItem(node.path(), placeholder_data, self)
+            )
+
+        return output
+
     def update_placeholder(self, placeholder_item, placeholder_data):
         placeholder_node = hou.node(placeholder_item.scene_identifier)
-        imprint(placeholder_node, placeholder_data, update=True)
+        self._imprint(placeholder_node, placeholder_data, update=True)
 
         # Update node name
         node_name = self.get_placeholder_node_name(placeholder_data)
@@ -125,14 +146,64 @@ class HoudiniPlaceholderPlugin(PlaceholderPlugin):
 
     def delete_placeholder(self, placeholder):
         placeholder_node = hou.node(placeholder.scene_identifier)
+
+        # Connections should have been transferred but may also have been
+        # inserted to output nodes with the placeholder node, in that case
+        # the connection with placeholder node still exists, but we don't want
+        # Houdini to delete the node and then 'keep' the connection passed
+        # through from input node to output node.
+        disconnect_node(placeholder_node)
+
         placeholder_node.destroy()
+
+    def _imprint(self, placeholder_node, placeholder_data, update=False):
+        imprint(
+            placeholder_node,
+            placeholder_data,
+            update=update,
+            folder="AYON Placeholder",
+            prefix=self.attr_prefix
+        )
+
+    def _read(self, placeholder_node: hou.Node) -> dict[str, Any]:
+        """Read attributes from the node, removing the placeholder prefix"""
+        data = read(placeholder_node)
+
+        # Convert prefixed attributes to the regular data keys overriding
+        # any backwards compatible keys that pre-existed from before we
+        # started adding prefixes.
+        for key in list(data):
+            if key.startswith(self.attr_prefix):
+                # Remove prefix and re-assign it
+                value = data.pop(key)
+                key = key[len(self.attr_prefix):]
+                data[key] = value
+
+        return data
+
+
+def trigger_on_app_launch() -> None:
+    """Build the workfile template during application
+    launch if the setting is enabled.
+    """
+    builder = HoudiniTemplateBuilder(registered_host())
+    builder.trigger_on_app_launch()
+
+
+def trigger_on_new_file() -> None:
+    """Build the workfile template during new file creation
+    if the setting is enabled.
+    """
+    builder = HoudiniTemplateBuilder(registered_host())
+    builder.trigger_on_new_file()
 
 
 def build_workfile_template(*args, **kwargs):
-    # NOTE Should we inform users that they'll lose unsaved changes ?
     builder = HoudiniTemplateBuilder(registered_host())
-    builder.build_template(*args, **kwargs)
-
+    preset = builder.get_template_preset()
+    if not preset.has_valid_path():
+        return
+    builder.build_template(preset=preset)
 
 def update_workfile_template(*args):
     builder = HoudiniTemplateBuilder(registered_host())

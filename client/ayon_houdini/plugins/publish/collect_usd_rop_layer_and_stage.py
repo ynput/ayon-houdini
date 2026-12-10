@@ -6,12 +6,36 @@ import hou
 from pxr import Sdf, Usd
 import pyblish.api
 
+from ayon_core.pipeline import PublishError
 from ayon_houdini.api import plugin
 from ayon_houdini.api.lib import (
     get_lops_rop_context_options,
     context_options,
     update_mode_context
 )
+
+
+def is_cook_context_options_supported() -> bool:
+    """Return whether current Houdini version supports cook context options.
+    With this feature e.g. `LopNode.stage()` can now take a `context_options`
+    argument to override the result, instead of having to force it with certain
+    global context options set in the scene file.
+
+    This was added on December 11th, 2024 to:
+    - Houdini 20.5.455
+
+    With backports to:
+    - Houdini 20.0.918
+    - Houdini 19.5.1190
+    """
+    major, minor, patch = hou.applicationVersion()
+    if (major, minor, patch) >= (20, 5, 455):
+        return True
+    elif (major, minor) == (20, 0) and patch >= 918:
+        return True
+    elif (major, minor) == (19, 5) and patch >= 1190:
+        return True
+    return False
 
 
 def copy_stage_layers(stage) -> Dict[Sdf.Layer, Sdf.Layer]:
@@ -80,6 +104,12 @@ class CollectUsdRenderLayerAndStage(plugin.HoudiniInstancePlugin):
         if not lop_node:
             return
 
+        if not isinstance(lop_node, hou.LopNode):
+            # Reported to the user by the output node validators.
+            self.log.debug(
+                f"Skipping, output node is not a LOP node: {lop_node.path()}")
+            return
+
         lop_node: hou.LopNode
         rop: hou.RopNode = hou.node(instance.data["instance_node"])
         options = get_lops_rop_context_options(rop)
@@ -89,31 +119,53 @@ class CollectUsdRenderLayerAndStage(plugin.HoudiniInstancePlugin):
             "Collecting USD stage with context options:\n"
             f"{json.dumps(options, indent=4)}")
 
+        supports_cook_context_options = is_cook_context_options_supported()
         with contextlib.ExitStack() as stack:
             # Force cooking the lop node does not seem to work, so we
             # must set the cook mode to "Update" for this to work
             stack.enter_context(update_mode_context(hou.updateMode.AutoUpdate))
 
-            # Set the context options of the ROP node.
-            stack.enter_context(context_options(options))
+            context_options_kwargs = {}
+            if supports_cook_context_options:
+                # Allow `LopNode.stage()` to cook with the context options
+                context_options_kwargs["context_options"] = options
+            else:
+                # Backwards compatibility: Force cook it manually
+                # Set the context options of the ROP node.
+                stack.enter_context(context_options(options))
 
-            # Force cook. There have been some cases where the LOP node
-            # just would not return the USD stage without force cooking it.
-            lop_node.cook(force=True)
+                # Force cook. There have been some cases where the LOP node
+                # just would not return the USD stage without force cooking it.
+                try:
+                    lop_node.cook(force=True)
+                except hou.OperationFailed:
+                    # The node then has no stage, which is reported below
+                    pass
 
             # Get stage and layers from the LOP node.
             stage = lop_node.stage(use_last_cook_context_options=False,
                                    apply_viewport_overrides=False,
-                                   apply_post_layers=False)
+                                   apply_post_layers=False,
+                                   **context_options_kwargs)
             if stage is None:
-                self.log.error(
-                    "Unable to get USD stage from LOP node: "
-                    f"{lop_node.path()}. It may have failed to cook due to "
-                    "errors in the node graph.")
-                return
+                errors = "\n".join(lop_node.errors())
+                raise PublishError(
+                    f"LOP node '{lop_node.path()}' failed to cook.",
+                    description=(
+                        "## LOP graph failed to cook\n\n"
+                        "The USD stage could not be generated from LOP node "
+                        f"`{lop_node.path()}` because the LOP graph has "
+                        "errors. Fix the errors and publish again.\n\n"
+                        f"```\n{errors}\n```"
+                    ),
+                )
 
-            above_break_layers = set(lop_node.layersAboveLayerBreak(
-                use_last_cook_context_options=False))
+            above_break_layers = set(
+                lop_node.layersAboveLayerBreak(
+                    use_last_cook_context_options=False,
+                    **context_options_kwargs,
+                )
+            )
             layers = [
                 layer for layer
                 in stage.GetLayerStack(includeSessionLayers=False)

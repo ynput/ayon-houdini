@@ -1,15 +1,19 @@
 import os
-from ayon_core.pipeline import get_representation_path
+
+import hou
+
 from ayon_houdini.api import (
     pipeline,
-    plugin
+    plugin,
+    lib
 )
 
 
 class AbcLoader(plugin.HoudiniLoader):
     """Load Alembic"""
 
-    product_types = {"model", "animation", "pointcache", "gpuCache"}
+    product_base_types = {"model", "animation", "pointcache", "gpuCache"}
+    product_types = product_base_types
     label = "Load Alembic"
     representations = {"*"}
     extensions = {"abc"}
@@ -18,12 +22,7 @@ class AbcLoader(plugin.HoudiniLoader):
     color = "orange"
 
     def load(self, context, name=None, namespace=None, data=None):
-        import hou
-
-        # Format file name, Houdini only wants forward slashes
         file_path = self.filepath_from_context(context)
-        file_path = os.path.normpath(file_path)
-        file_path = file_path.replace("\\", "/")
 
         # Get the root node
         obj = hou.node("/obj")
@@ -61,7 +60,6 @@ class AbcLoader(plugin.HoudiniLoader):
         )
 
     def update(self, container, context):
-        repre_entity = context["representation"]
         node = container["node"]
         try:
             alembic_node = next(
@@ -72,18 +70,44 @@ class AbcLoader(plugin.HoudiniLoader):
             return
 
         # Update the file path
-        file_path = get_representation_path(repre_entity)
-        file_path = file_path.replace("\\", "/")
+        file_path = self.filepath_from_context(context)
 
         alembic_node.setParms({"fileName": file_path})
 
         # Update attribute
-        node.setParms({"representation": repre_entity["id"]})
+        node.setParms({"representation": context["representation"]["id"]})
+        lib.imprint(
+            node,
+            {"project_name": context["project"]["name"]},
+            update=True
+        )
 
     def remove(self, container):
-
         node = container["node"]
         node.destroy()
 
     def switch(self, container, context):
         self.update(container, context)
+
+    @classmethod
+    def filepath_from_context(cls, context):
+        file_path = super().filepath_from_context(context)
+        # Format file name, Houdini only wants forward slashes
+        return os.path.normpath(file_path).replace("\\", "/")
+
+    def create_load_placeholder_node(
+        self, node_name: str, placeholder_data: dict
+    ) -> hou.Node:
+        """Define how to create a placeholder node for this loader for the
+        Workfile Template Builder system."""
+        # Create node
+        network = lib.find_active_network(
+            category=hou.sopNodeTypeCategory(),
+            default="/obj/geo1"
+        )
+        if not network:
+            network = hou.node("/obj").createNode("geo", "geo1")
+
+        node = network.createNode("null", node_name=node_name)
+        node.moveToGoodPosition()
+        return node

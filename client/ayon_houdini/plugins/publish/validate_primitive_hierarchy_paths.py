@@ -2,7 +2,11 @@
 import hou
 
 from ayon_houdini.api import plugin
-from ayon_core.pipeline import PublishValidationError
+from ayon_houdini.api.lib import update_mode_context
+from ayon_core.pipeline import (
+    PublishValidationError,
+    OptionalPyblishPluginMixin
+)
 from ayon_core.pipeline.publish import (
     ValidateContentsOrder,
     RepairAction,
@@ -14,7 +18,8 @@ class AddDefaultPathAction(RepairAction):
     icon = "mdi.pencil-plus-outline"
 
 
-class ValidatePrimitiveHierarchyPaths(plugin.HoudiniInstancePlugin):
+class ValidatePrimitiveHierarchyPaths(plugin.HoudiniInstancePlugin,
+                                      OptionalPyblishPluginMixin):
     """Validate all primitives build hierarchy from attribute when enabled.
 
     The name of the attribute must exist on the prims and have the same name
@@ -29,6 +34,9 @@ class ValidatePrimitiveHierarchyPaths(plugin.HoudiniInstancePlugin):
     actions = [AddDefaultPathAction]
 
     def process(self, instance):
+        if not self.is_active(instance.data):
+            return
+
         invalid = self.get_invalid(instance)
         if invalid:
             nodes = [n.path() for n in invalid]
@@ -80,7 +88,8 @@ class ValidatePrimitiveHierarchyPaths(plugin.HoudiniInstancePlugin):
 
         # Check if the primitive attribute exists
         frame = instance.data.get("frameStart", 0)
-        geo = output_node.geometryAtFrame(frame)
+        with update_mode_context(hou.updateMode.AutoUpdate):
+            geo = output_node.geometryAtFrame(frame)
 
         # If there are no primitives on the current frame then we can't
         # check whether the path names are correct. So we'll just issue a

@@ -1,23 +1,27 @@
 # -*- coding: utf-8 -*-
-"""Creator for Unreal Static Meshes."""
+"""Creator plugins for FBX, like static mesh and model products"""
 from ayon_houdini.api import plugin
 from ayon_core.lib import BoolDef, EnumDef
 
 import hou
 
 
-class CreateStaticMesh(plugin.HoudiniCreator):
-    """Static Meshes as FBX. """
+class CreateFBX(plugin.HoudiniCreator):
+    """Model as FBX."""
 
-    identifier = "io.openpype.creators.houdini.staticmesh.fbx"
-    label = "Static Mesh (FBX)"
-    product_type = "staticMesh"
-    icon = "fa5s.cubes"
-
+    identifier = "io.ayon.creators.houdini.model.fbx"
+    label = "Model (FBX)"
+    product_base_type = "model"
+    product_type = product_base_type
+    icon = "cube"
     default_variants = ["Main"]
+    description = "Create a static model as FBX file"
 
     # Default render target
     render_target = "local"
+
+    def get_publish_families(self):
+        return ["fbx", "model", "publish.hou"]
 
     def create(self, product_name, instance_data, pre_create_data):
 
@@ -26,7 +30,7 @@ class CreateStaticMesh(plugin.HoudiniCreator):
             "creator_attributes", dict())
         creator_attributes["render_target"] = pre_create_data["render_target"]
 
-        instance = super(CreateStaticMesh, self).create(
+        instance = super().create(
             product_name,
             instance_data,
             pre_create_data)
@@ -35,27 +39,27 @@ class CreateStaticMesh(plugin.HoudiniCreator):
         instance_node = hou.node(instance.get("instance_node"))
 
         # prepare parms
-        output_path = hou.text.expandString(
-            "$HIP/pyblish/{}.fbx".format(product_name)
-        )
-
         parms = {
             "startnode": self.get_selection(),
-            "sopoutput": output_path,
             # vertex cache format
             "vcformat": pre_create_data.get("vcformat"),
             "convertunits": pre_create_data.get("convertunits"),
             # set render range to use frame range start-end frame
             "trange": 1,
-            "createsubnetroot": pre_create_data.get("createsubnetroot")
+            "createsubnetroot": pre_create_data.get("createsubnetroot"),
+            "exportkind": pre_create_data.get("exportkind")
         }
 
         # set parms
         instance_node.setParms(parms)
 
         # Lock any parameters in this list
-        to_lock = ["productType", "id"]
+        to_lock = ["productType", "productBaseType", "id"]
         self.lock_parameters(instance_node, to_lock)
+
+    def set_node_staging_dir(
+            self, node, staging_dir, instance, pre_create_data):
+        node.parm("sopoutput").set(f"{staging_dir}/$OS.fbx")
 
     def get_network_categories(self):
         return [
@@ -104,34 +108,19 @@ class CreateStaticMesh(plugin.HoudiniCreator):
                                         "FBX unit of centimeters.",
                                 default=False,
                                 label="Convert Units")
-
+        format_ascii = EnumDef("exportkind",
+                               items={
+                                   0: "Binary",
+                                   1: "ASCII"
+                               },
+                               default=0,
+                               label="Export Format")
         return attrs + [
-            createsubnetroot, vcformat, convert_units
+            createsubnetroot,
+            vcformat,
+            convert_units,
+            format_ascii,
         ] + self.get_instance_attr_defs()
-
-    def get_dynamic_data(
-        self,
-        project_name,
-        folder_entity,
-        task_entity,
-        variant,
-        host_name,
-        instance
-    ):
-        """
-        The default prodcut name templates for Unreal include {asset} and thus
-        we should pass that along as dynamic data.
-        """
-        dynamic_data = super(CreateStaticMesh, self).get_dynamic_data(
-            project_name,
-            folder_entity,
-            task_entity,
-            variant,
-            host_name,
-            instance
-        )
-        dynamic_data["asset"] = folder_entity["name"]
-        return dynamic_data
 
     def get_selection(self):
         """Selection Logic.
@@ -175,3 +164,18 @@ class CreateStaticMesh(plugin.HoudiniCreator):
             )
 
         return selection
+
+
+class CreateStaticMesh(CreateFBX):
+    """Create static meshes as FBX, usually used for Unreal Engine"""
+
+    identifier = "io.openpype.creators.houdini.staticmesh.fbx"
+    label = "Static Mesh (FBX)"
+    product_base_type = "staticMesh"
+    product_type = product_base_type
+    icon = "cube"
+    description = __doc__
+
+    def get_publish_families(self):
+        return ["fbx", "staticMesh", "publish.hou"]
+

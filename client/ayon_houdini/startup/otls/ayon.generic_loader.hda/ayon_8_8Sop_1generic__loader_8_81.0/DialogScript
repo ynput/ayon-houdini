@@ -66,14 +66,7 @@
             default { "" }
             disablewhen "{ representation_old == \"\" }"
             menureplace {
-                [ "versions = hou.phm().get_available_versions(kwargs['node'])" ]
-                [ "" ]
-                [ "result = []" ]
-                [ "for version in versions:" ]
-                [ "    result.append(str(version))" ]
-                [ "    result.append(f\"v{version:03d}\")" ]
-                [ "    " ]
-                [ "return result" ]
+                [ "hou.phm().get_available_versions_with_labels(kwargs['node'])" ]
                 language python
             }
             parmtag { "script_callback_language" "python" }
@@ -84,14 +77,7 @@
             type    string
             default { "" }
             menureplace {
-                [ "representations_names = hou.phm().get_available_representations(kwargs['node'])" ]
-                [ "" ]
-                [ "result = []" ]
-                [ "for name in representations_names:" ]
-                [ "    result.append(name)" ]
-                [ "    result.append(name)" ]
-                [ "    " ]
-                [ "return result" ]
+                [ "hou.phm().get_available_representations_with_labels(kwargs['node'])" ]
                 language python
             }
             parmtag { "script_callback_language" "python" }
@@ -114,12 +100,28 @@
             parmtag { "script_callback_language" "python" }
         }
         parm {
+            name    "enable_ext_filter"
+            label   "Enable Extension Filter"
+            type    toggle
+            default { "0" }
+            parmtag { "script_callback_language" "python" }
+        }
+        parm {
+            name    "extension_filter"
+            label   "Extension Filter"
+            type    string
+            default { "" }
+            disablewhen "{ enable_ext_filter == 0 }"
+            hidewhen "{ enable_ext_filter == 0 }"
+            parmtag { "script_callback_language" "python" }
+        }
+        parm {
             name    "clear_cache"
             label   "Clear Cache"
             type    button
             default { "0" }
-            help    "The load logic uses expressions that cache into the current session to avoid continuously requeryin the database. This clear that cache to enforce a full refresh of the expressions."
-            parmtag { "script_callback" "hou.phm().expression_clear_cache()" }
+            help    "The load logic uses expressions that cache data into the current session to avoid continuously requerying the database. This function clears that cache to enforce a full refresh of the expressions. Additionally, it clears the AYON USD Resolver cache and reloads the files associated with this node."
+            parmtag { "script_callback" "hou.phm().expression_clear_cache();hou.phm().clear_resolver_cache(node=kwargs['node'], reload_all_files=False)" }
             parmtag { "script_callback_language" "python" }
         }
         parm {
@@ -240,7 +242,7 @@
             name    "id"
             label   "ID"
             type    label
-            default { "pyblish.avalon.container" }
+            default { "ayon.load.container" }
         }
         parm {
             name    "representation"

@@ -10,7 +10,8 @@ class CollectHoudiniReviewData(plugin.HoudiniInstancePlugin):
     # This specific order value is used so that
     # this plugin runs after CollectRopFrameRange
     # Also after CollectLocalRenderInstances
-    order = pyblish.api.CollectorOrder + 0.13
+    # Also before CollectAssetHandles
+    order = pyblish.api.CollectorOrder + 0.152
     families = ["review"]
 
     def process(self, instance):
@@ -28,7 +29,7 @@ class CollectHoudiniReviewData(plugin.HoudiniInstancePlugin):
 
         # Get camera based on the instance_node type.
         camera_path = self._get_camera_path(ropnode)
-        camera_node = hou.node(camera_path)
+        camera_node = hou.node(camera_path) if camera_path else None
         if not camera_node:
             self.log.warning("No valid camera node found on review node: "
                              "{}".format(camera_path))

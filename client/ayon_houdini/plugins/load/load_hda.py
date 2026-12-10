@@ -3,7 +3,7 @@ import os
 import hou
 from ayon_core.pipeline import (
     get_representation_path,
-    AVALON_CONTAINER_ID
+    AYON_CONTAINER_ID
 )
 from ayon_core.pipeline.load import LoadError
 from ayon_houdini.api import (
@@ -16,9 +16,11 @@ from ayon_houdini.api import (
 class HdaLoader(plugin.HoudiniLoader):
     """Load Houdini Digital Asset file."""
 
-    product_types = {"hda"}
+    product_base_types = {"hda"}
+    product_types = product_base_types
     label = "Load Hda"
-    representations = {"hda"}
+    representations = {"*"}
+    extensions = {"hda"}
     order = -10
     icon = "code-fork"
     color = "orange"
@@ -48,12 +50,13 @@ class HdaLoader(plugin.HoudiniLoader):
 
         # Imprint it manually
         data = {
-            "schema": "openpype:container-2.0",
-            "id": AVALON_CONTAINER_ID,
+            "schema": "ayon:container-3.0",
+            "id": AYON_CONTAINER_ID,
             "name": node_name,
             "namespace": namespace,
             "loader": self.__class__.__name__,
             "representation": context["representation"]["id"],
+            "project_name": context["project"]["name"],
         }
 
         lib.imprint(hda_node, data)
@@ -74,7 +77,11 @@ class HdaLoader(plugin.HoudiniLoader):
         hda_node.setParms({
             "representation": repre_entity["id"]
         })
-
+        lib.imprint(
+            hda_node,
+            {"project_name": context["project"]["name"]},
+            update=True
+        )
         # Move the Extra parameter folder to the back.
         parm_group = hda_node.parmTemplateGroup()
         # The name 'Extra' is a hard coded name in AYON.
@@ -90,7 +97,7 @@ class HdaLoader(plugin.HoudiniLoader):
         parent = node.parent()
         node.destroy()
 
-        if parent.path() == pipeline.AVALON_CONTAINERS:
+        if parent.path() == pipeline.AYON_CONTAINERS:
             return
 
         # Remove parent if empty.
@@ -100,7 +107,7 @@ class HdaLoader(plugin.HoudiniLoader):
     def _create_dedicated_parent_node(self, hda_def):
 
         # Get the root node
-        parent_node = pipeline.get_or_create_avalon_container()
+        parent_node = pipeline.get_or_create_ayon_container()
         node = None
         node_type = None
         if hda_def.nodeTypeCategory() == hou.objNodeTypeCategory():

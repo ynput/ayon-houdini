@@ -1,16 +1,19 @@
-
 import os
-from ayon_core.pipeline import get_representation_path
+
+import hou
+
 from ayon_houdini.api import (
     pipeline,
-    plugin
+    plugin,
+    lib
 )
 
 
 class AbcArchiveLoader(plugin.HoudiniLoader):
     """Load Alembic as full geometry network hierarchy """
 
-    product_types = {"model", "animation", "pointcache", "gpuCache"}
+    product_base_types = {"model", "animation", "pointcache", "gpuCache"}
+    product_types = product_base_types
     label = "Load Alembic as Archive"
     representations = {"*"}
     extensions = {"abc"}
@@ -19,9 +22,6 @@ class AbcArchiveLoader(plugin.HoudiniLoader):
     color = "orange"
 
     def load(self, context, name=None, namespace=None, data=None):
-
-        import hou
-
         # Format file name, Houdini only wants forward slashes
         file_path = self.filepath_from_context(context)
         file_path = os.path.normpath(file_path)
@@ -58,17 +58,21 @@ class AbcArchiveLoader(plugin.HoudiniLoader):
                                      suffix="")
 
     def update(self, container, context):
-        repre_entity = context["representation"]
         node = container["node"]
 
         # Update the file path
-        file_path = get_representation_path(repre_entity)
+        file_path = self.filepath_from_context(context)
         file_path = file_path.replace("\\", "/")
 
         # Update attributes
         node.setParms({"fileName": file_path,
-                       "representation": repre_entity["id"]})
+                       "representation": context["representation"]["id"]})
 
+        lib.imprint(
+            node,
+            {"project_name": context["project"]["name"]},
+            update=True
+        )
         # Rebuild
         node.parm("buildHierarchy").pressButton()
 
@@ -79,3 +83,17 @@ class AbcArchiveLoader(plugin.HoudiniLoader):
 
     def switch(self, container, context):
         self.update(container, context)
+
+    def create_load_placeholder_node(
+        self, node_name: str, placeholder_data: dict
+    ) -> hou.Node:
+        """Define how to create a placeholder node for this loader for the
+        Workfile Template Builder system."""
+        # Create node
+        network = lib.find_active_network(
+            category=hou.objNodeTypeCategory(),
+            default="/obj"
+        )
+        node = network.createNode("null", node_name=node_name)
+        node.moveToGoodPosition()
+        return node

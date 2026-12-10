@@ -1,12 +1,21 @@
 # -*- coding: utf-8 -*-
-"""Pipeline tools for OpenPype Houdini integration."""
+"""Pipeline tools for AYON Houdini integration."""
 import os
 import json
 import logging
+import warnings
+from typing import Optional
 
 import hou  # noqa
 
-from ayon_core.host import HostBase, IWorkfileHost, ILoadHost, IPublishHost
+from ayon_core.host import (
+    ContextChangeData,
+    ContextChangeReason,
+    HostBase,
+    ILoadHost,
+    IPublishHost,
+    IWorkfileHost,
+)
 from ayon_core.tools.utils import host_tools
 import pyblish.api
 
@@ -33,8 +42,14 @@ from .lib import JSON_PREFIX
 
 log = logging.getLogger("ayon_houdini")
 
-AVALON_CONTAINERS = "/obj/AVALON_CONTAINERS"
-CONTEXT_CONTAINER = "/obj/OpenPypeContext"
+AYON_CONTAINERS = "/obj/AYON_CONTAINERS"
+CONTEXT_CONTAINER = "/obj/AYONContext"
+WORKFILE_EXTENSIONS = (".hip", ".hiplc", ".hipnc")
+
+# legacy backwards compatibility
+LEGACY_AVALON_CONTAINERS = "/obj/AVALON_CONTAINERS"
+LEGACY_CONTEXT_CONTAINER = "/obj/OpenPypeContext"
+
 IS_HEADLESS = not hasattr(hou, "ui")
 
 PLUGINS_DIR = os.path.join(HOUDINI_HOST_DIR, "plugins")
@@ -44,8 +59,46 @@ CREATE_PATH = os.path.join(PLUGINS_DIR, "create")
 INVENTORY_PATH = os.path.join(PLUGINS_DIR, "inventory")
 WORKFILE_BUILD_PATH = os.path.join(PLUGINS_DIR, "workfile_build")
 
-# Track whether the workfile tool is about to save
-_about_to_save = False
+
+def get_license_workfile_extension():
+    """Return the workfile extension Houdini saves with for its license.
+
+    Houdini forces this extension on save, e.g. saving 'file.hip' with an
+    Indie license writes 'file.hiplc'.
+
+    Returns:
+        str: '.hip', '.hiplc' or '.hipnc'.
+
+    """
+    category = hou.licenseCategory()
+    if category == hou.licenseCategoryType.Indie:
+        return ".hiplc"
+    if category in (
+        hou.licenseCategoryType.Apprentice,
+        hou.licenseCategoryType.ApprenticeHD,
+        hou.licenseCategoryType.Education,
+    ):
+        return ".hipnc"
+    return ".hip"
+
+
+def to_license_workfile_path(path):
+    """Return the path with the extension Houdini saves it with.
+
+    Houdini saves with its license's extension, e.g. 'file.hip' with an
+    Indie license becomes 'file.hiplc'. A path that already has the
+    license's extension comes back unchanged, so it is safe to call on any
+    workfile path. The returned extension is always lower case.
+
+    Args:
+        path (str): Workfile path ending with '.hip', '.hiplc' or '.hipnc',
+            absolute or rootless.
+
+    Returns:
+        str: The path with the license's extension.
+
+    """
+    return os.path.splitext(path)[0] + get_license_workfile_extension()
 
 
 class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
@@ -55,6 +108,32 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
         super(HoudiniHost, self).__init__()
         self._op_events = {}
         self._has_been_setup = False
+        self.hou_initialized = False
+
+    def get_app_information(self):
+        from ayon_core.host import ApplicationInformation
+
+        hou_name = hou.applicationName()
+        license_name = hou.licenseCategory().name()
+        if hou_name == "houdinicore":
+            app_name = "Houdini Core"
+
+        elif hou_name == "houdinifx":
+            app_name = "Houdini FX"
+
+        elif hou_name in ("happrentice", "hindie"):
+            # The license name added below tells these apart
+            app_name = "Houdini"
+        else:
+            log.debug(f"Unknown houdini app name: {hou_name}")
+            app_name = "Houdini"
+
+        full_app_name = f"{app_name} {license_name}"
+
+        return ApplicationInformation(
+            app_name=full_app_name,
+            app_version=hou.applicationVersionString(),
+        )
 
     def install(self):
         pyblish.api.register_host("houdini")
@@ -70,12 +149,10 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
         log.info("Installing callbacks ... ")
         # register_event_callback("init", on_init)
         self._register_callbacks()
-        register_event_callback("workfile.save.before", before_workfile_save)
         register_event_callback("before.save", before_save)
         register_event_callback("save", on_save)
         register_event_callback("open", on_open)
         register_event_callback("new", on_new)
-        register_event_callback("taskChanged", on_task_changed)
 
         self._has_been_setup = True
 
@@ -102,12 +179,41 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
         return hou.hipFile.hasUnsavedChanges()
 
     def get_workfile_extensions(self):
-        return [".hip", ".hiplc", ".hipnc"]
+        extensions = list(WORKFILE_EXTENSIONS)
+        # Workfiles uses the first extension for a new scene.
+        preferred_extension = get_license_workfile_extension()
+        extensions.remove(preferred_extension)
+        extensions.insert(0, preferred_extension)
+        return extensions
+
+    def get_workfile_save_extensions(self):
+        return [get_license_workfile_extension()]
+
+    def save_workfile_with_context(
+        self,
+        filepath,
+        *args,
+        prepared_data=None,
+        **kwargs,
+    ):
+        # 'save_workfile' saves with the license's extension, so Core must
+        # record that path on the workfile entity.
+        filepath = to_license_workfile_path(filepath)
+        if prepared_data is not None and prepared_data.rootless_path:
+            prepared_data.rootless_path = to_license_workfile_path(
+                prepared_data.rootless_path
+            )
+        super().save_workfile_with_context(
+            filepath,
+            *args,
+            prepared_data=prepared_data,
+            **kwargs,
+        )
 
     def save_workfile(self, dst_path=None):
-        # Force forwards slashes to avoid segfault
         if dst_path:
-            dst_path = dst_path.replace("\\", "/")
+            # Force forwards slashes to avoid segfault
+            dst_path = to_license_workfile_path(dst_path.replace("\\", "/"))
         hou.hipFile.save(file_name=dst_path,
                          save_to_recent_files=True)
         return dst_path
@@ -127,11 +233,16 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
 
     def get_current_workfile(self):
         current_filepath = hou.hipFile.path()
-        if (os.path.basename(current_filepath) == "untitled.hip" and
-                not os.path.exists(current_filepath)):
-            # By default a new scene in houdini is saved in the current
-            # working directory as "untitled.hip" so we need to capture
-            # that and consider it 'not saved' when it's in that state.
+        filename, extension = os.path.splitext(
+            os.path.basename(current_filepath)
+        )
+        if (
+            filename == "untitled"
+            and extension in WORKFILE_EXTENSIONS
+            and not os.path.exists(current_filepath)
+        ):
+            # Houdini gives new scenes an 'untitled' path before they are
+            # saved. A file that really exists under that name is a workfile.
             return None
 
         return current_filepath
@@ -161,40 +272,52 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
             hou.Node: context node
 
         """
-        obj_network = hou.node("/obj")
+        parent_name, name  = CONTEXT_CONTAINER.rsplit("/", 1)
+        obj_network = hou.node(parent_name)
         op_ctx = obj_network.createNode("subnet",
-                                        node_name="OpenPypeContext",
+                                        node_name=name,
                                         run_init_scripts=False,
                                         load_contents=False)
 
         op_ctx.moveToGoodPosition()
         op_ctx.setBuiltExplicitly(False)
-        op_ctx.setCreatorState("OpenPype")
-        op_ctx.setComment("OpenPype node to hold context metadata")
+        op_ctx.setCreatorState("AYON")
+        op_ctx.setComment("AYON node to hold context metadata")
         op_ctx.setColor(hou.Color((0.081, 0.798, 0.810)))
         op_ctx.setDisplayFlag(False)
         op_ctx.hide(True)
         return op_ctx
 
+    @staticmethod
+    def get_context_node() -> "Optional[hou.OpNode]":
+        return (
+            hou.node(CONTEXT_CONTAINER)
+            or hou.node(LEGACY_CONTEXT_CONTAINER)
+        )
+
     def update_context_data(self, data, changes):
-        op_ctx = hou.node(CONTEXT_CONTAINER)
-        if not op_ctx:
-            op_ctx = self.create_context_node()
+        context_node = self.get_context_node() or self.create_context_node()
+        lib.imprint(context_node, data, update=True)
 
-        lib.imprint(op_ctx, data, update=True)
+    def get_context_data(self) -> dict:
+        context_node = self.get_context_node()
+        if not context_node:
+            return {}
+        return lib.read(context_node)
 
-    def get_context_data(self):
-        op_ctx = hou.node(CONTEXT_CONTAINER)
-        if not op_ctx:
-            op_ctx = self.create_context_node()
-        return lib.read(op_ctx)
+    def _after_context_change(self, context_change_data: ContextChangeData):
+        """Offer to match the scene to the new context when saving into it.
 
-    def save_file(self, dst_path=None):
-        # Force forwards slashes to avoid segfault
-        dst_path = dst_path.replace("\\", "/")
+        Args:
+            context_change_data (ContextChangeData): Object with information
+                about context change.
+        """
+        super()._after_context_change(context_change_data)
+        if IS_HEADLESS:
+            return
 
-        hou.hipFile.save(file_name=dst_path,
-                         save_to_recent_files=True)
+        if context_change_data.reason == ContextChangeReason.workfile_save:
+            lib.prompt_reset_context()
 
 
 def on_file_event_callback(event):
@@ -214,35 +337,38 @@ def containerise(name,
                  context,
                  loader=None,
                  suffix=""):
-    """Bundle `nodes` into a subnet and imprint it with metadata
+    """Move `nodes[0]` into `AYON_CONTAINERS` and imprint it with metadata.
 
-    Containerisation enables a tracking of version, author and origin
-    for loaded assets.
+    Containerisation enables tracking of version, author and origin
+    for loaded products. The first node in `nodes` becomes the container
+    itself (it is moved under `AYON_CONTAINERS`, renamed, and imprinted).
 
-    Arguments:
-        name (str): Name of resulting assembly
-        namespace (str): Namespace under which to host container
-        nodes (list): Long names of nodes to containerise
-        context (dict): Asset information
+    Args:
+        name (str): Name of resulting assembly.
+        namespace (str): Namespace under which to host container.
+        nodes (list[hou.Node]): Created nodes with the container root first;
+            `nodes[0]` itself becomes the container node.
+        context (dict): Loaded product context information.
         loader (str, optional): Name of loader used to produce this container.
         suffix (str, optional): Suffix of container, defaults to `_CON`.
 
     Returns:
-        container (str): Name of container assembly
+        hou.Node: Container node inside `AYON_CONTAINERS`.
 
     """
+    container = nodes[0]
 
-    # Get AVALON_CONTAINERS subnet
-    subnet = get_or_create_avalon_container()
+    # Move before renaming so uniqueness and node type are validated against
+    # AYON_CONTAINERS rather than /obj.
+    subnet = get_or_create_ayon_container()
+    container = hou.moveNodesTo([container], subnet)[0]
 
-    # Create proper container name
     container_name = "{}_{}".format(name, suffix or "CON")
-    container = hou.node("/obj/{}".format(name))
     container.setName(container_name, unique_name=True)
 
     data = {
-        "schema": "openpype:container-2.0",
-        "id": AVALON_CONTAINER_ID,
+        "schema": "ayon:container-3.0",
+        "id": AYON_CONTAINER_ID,
         "name": name,
         "namespace": namespace,
         "loader": str(loader),
@@ -251,11 +377,7 @@ def containerise(name,
     }
 
     lib.imprint(container, data)
-
-    # "Parent" the container under the container network
-    hou.moveNodesTo([container], subnet)
-
-    subnet.node(container_name).moveToGoodPosition()
+    container.moveToGoodPosition()
 
     return container
 
@@ -298,7 +420,7 @@ def parse_container(container):
         data[name] = parm.eval()
 
     # Backwards compatibility pre-schemas for containers
-    data["schema"] = data.get("schema", "openpype:container-1.0")
+    data["schema"] = data.get("schema", "ayon:container-3.0")
 
     # Append transient data
     data["objectName"] = container.path()
@@ -311,8 +433,7 @@ def ls():
     containers = []
     for identifier in (
         AYON_CONTAINER_ID,
-        AVALON_CONTAINER_ID,
-        "pyblish.mindbender.container"
+        AVALON_CONTAINER_ID
     ):
         containers += lib.lsattr("id", identifier)
 
@@ -327,32 +448,19 @@ def ls():
         yield parse_container(container)
 
 
-def before_workfile_save(event):
-    global _about_to_save
-    _about_to_save = True
-
-
 def before_save():
     return lib.validate_fps()
 
 
 def on_save():
+    if not hou.isUIAvailable():
+        log.debug("Batch mode detected, ignoring `on_save` callbacks..")
+        return
 
     log.info("Running callback on save..")
 
     # update houdini vars
     lib.update_houdini_vars_context_dialog()
-
-    # We are now starting the actual save directly
-    global _about_to_save
-    _about_to_save = False
-
-
-def on_task_changed():
-    global _about_to_save
-    if not IS_HEADLESS and _about_to_save:
-        # Let's prompt the user to update the context settings or not
-        lib.prompt_reset_context()
 
 
 def _show_outdated_content_popup():
@@ -438,16 +546,31 @@ def on_new():
         _enforce_start_frame()
 
 
-def get_or_create_avalon_container() -> "hou.OpNode":
-    avalon_container = hou.node(AVALON_CONTAINERS)
-    if avalon_container:
-        return avalon_container
+def get_or_create_ayon_container() -> "hou.OpNode":
+    ayon_container = hou.node(AYON_CONTAINERS)
+    if ayon_container:
+        return ayon_container
 
-    parent_path, name = AVALON_CONTAINERS.rsplit("/", 1)
+    # Allow legacy name for the containers
+    legacy_ayon_container = hou.node(LEGACY_AVALON_CONTAINERS)
+    if legacy_ayon_container:
+        return legacy_ayon_container
+
+    parent_path, name = AYON_CONTAINERS.rsplit("/", 1)
     parent = hou.node(parent_path)
     return parent.createNode(
         "subnet", node_name=name
     )
+
+
+def get_or_create_avalon_container():
+    """Deprecated, please use `get_or_create_ayon_container` instead."""
+    warnings.warn(
+        "get_or_create_avalon_container is deprecated, "
+        "please use get_or_create_ayon_container instead.",
+        DeprecationWarning
+    )
+    return get_or_create_ayon_container()
 
 
 def _set_context_settings():

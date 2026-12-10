@@ -1,26 +1,25 @@
-import os
-import re
+import hou
 
-from ayon_core.pipeline import get_representation_path
 from ayon_houdini.api import (
     pipeline,
-    plugin
+    plugin,
+    lib,
 )
 
 
 class AssLoader(plugin.HoudiniLoader):
     """Load .ass with Arnold Procedural"""
 
-    product_types = {"ass"}
+    product_base_types = {"ass"}
+    product_types = product_base_types
     label = "Load Arnold Procedural"
-    representations = {"ass"}
+    representations = {"*"}
+    extensions = {"ass"}
     order = -10
     icon = "code-fork"
     color = "orange"
 
     def load(self, context, name=None, namespace=None, data=None):
-        import hou
-
         # Get the root node
         obj = hou.node("/obj")
 
@@ -33,7 +32,7 @@ class AssLoader(plugin.HoudiniLoader):
 
         procedural.setParms(
             {
-                "ar_filename": self.format_path(context["representation"])
+                "ar_filename": self.format_path(context)
             })
 
         nodes = [procedural]
@@ -50,42 +49,34 @@ class AssLoader(plugin.HoudiniLoader):
 
     def update(self, container, context):
         # Update the file path
-        repre_entity = context["representation"]
         procedural = container["node"]
-        procedural.setParms({"ar_filename": self.format_path(repre_entity)})
-
-        # Update attribute
-        procedural.setParms({"representation": repre_entity["id"]})
+        procedural.setParms({
+            "ar_filename": self.format_path(context),
+            "representation": context["representation"]["id"]
+        })
+        lib.imprint(
+            procedural,
+            {"project_name": context["project"]["name"]},
+            update=True
+        )
 
     def remove(self, container):
         node = container["node"]
         node.destroy()
 
-    @staticmethod
-    def format_path(representation):
-        """Format file path correctly for single ass.* or ass.* sequence.
-
-        Args:
-            representation (dict): representation to be loaded.
-
-        Returns:
-             str: Formatted path to be used by the input node.
-
-        """
-        path = get_representation_path(representation)
-        if not os.path.exists(path):
-            raise RuntimeError("Path does not exist: {}".format(path))
-
-        is_sequence = bool(representation["context"].get("frame"))
-        # The path is either a single file or sequence in a folder.
-        if is_sequence:
-            dir_path, file_name = os.path.split(path)
-            path = os.path.join(
-                dir_path,
-                re.sub(r"(.*)\.(\d+)\.(ass.*)", "\\1.$F4.\\3", file_name)
-            )
-
-        return os.path.normpath(path).replace("\\", "/")
-
     def switch(self, container, context):
         self.update(container, context)
+
+    def create_load_placeholder_node(
+        self, node_name: str, placeholder_data: dict
+    ) -> hou.Node:
+        """Define how to create a placeholder node for this loader for the
+        Workfile Template Builder system."""
+        # Create node
+        network = lib.find_active_network(
+            category=hou.sopNodeTypeCategory(),
+            default="/obj"
+        )
+        node = network.createNode("null", node_name=node_name)
+        node.moveToGoodPosition()
+        return node

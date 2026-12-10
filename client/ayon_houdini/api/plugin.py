@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
 """Houdini specific AYON/Pyblish plugin definitions."""
+import os
+import re
+from typing import Dict, Optional
+
 import hou
 
 import clique
@@ -11,15 +15,70 @@ from ayon_core.pipeline import (
     AYON_INSTANCE_ID,
     AVALON_INSTANCE_ID,
     load,
-    publish
+    publish,
 )
 from ayon_core.lib import BoolDef
+from ayon_core.pipeline.staging_dir import StagingDir
 
-from .lib import imprint, read, lsattr, add_self_publish_button, render_rop
+from .lib import (
+    imprint, read_parameters, lsattr, render_rop,
+    add_self_publish_button,
+    expand_houdini_string,
+)
 from .usd import get_ayon_entity_uri_from_representation_context
 
 
 SETTINGS_CATEGORY = "houdini"
+
+REMAP_CREATOR_IDENTIFIERS: Dict[str, str] = {
+    "io.openpype.creators.houdini.ass":
+        "io.ayon.creators.houdini.ass",
+    "io.openpype.creators.houdini.arnold_rop":
+        "io.ayon.creators.houdini.arnold_rop",
+    "io.openpype.creators.houdini.bgeo":
+        "io.ayon.creators.houdini.bgeo",
+    "io.openpype.creators.houdini.camera":
+        "io.ayon.creators.houdini.camera",
+    "io.openpype.creators.houdini.hda": "io.ayon.creators.houdini.hda",
+    "io.openpype.creators.houdini.imagesequence":
+        "io.ayon.creators.houdini.imagesequence",
+    "io.openpype.creators.houdini.karma_rop":
+        "io.ayon.creators.houdini.karma_rop",
+    "io.openpype.creators.houdini.mantra_rop":
+        "io.ayon.creators.houdini.mantra_rop",
+    "io.openpype.creators.houdini.model": "io.ayon.creators.houdini.model",
+    "io.openpype.creators.houdini.pointcache":
+        "io.ayon.creators.houdini.pointcache",
+    "io.openpype.creators.houdini.redshiftproxy":
+        "io.ayon.creators.houdini.redshiftproxy",
+    "io.openpype.creators.houdini.redshift_rop":
+        "io.ayon.creators.houdini.redshift_rop",
+    "io.openpype.creators.houdini.review": "io.ayon.creators.houdini.review",
+    "io.openpype.creators.houdini.staticmesh.fbx":
+        "io.ayon.creators.houdini.staticmesh.fbx",
+    "io.openpype.creators.houdini.usd": "io.ayon.creators.houdini.usd",
+    "io.openpype.creators.houdini.usd.look":
+        "io.ayon.creators.houdini.usd.look",
+    "io.openpype.creators.houdini.usdrender":
+        "io.ayon.creators.houdini.usdrender",
+    "io.openpype.creators.houdini.vray_rop":
+        "io.ayon.creators.houdini.vray_rop",
+    "io.openpype.creators.houdini.vdbcache":
+        "io.ayon.creators.houdini.vdbcache",
+    "io.openpype.creators.houdini.workfile":
+        "io.ayon.creators.houdini.workfile",
+}
+
+# For backwards compatibility starting from ayon-houdini 0.4.6 we will
+# remap the AYON creator identifiers to their legacy ones. This way, for the
+# time being no remapping occurs yet. But it will allow for a few releases to
+# occur that could still open scenes with the newer identifiers if a user needs
+# to downgrade versions.
+# When removing this all the Creators should update their `identifier` to the
+# new identifier too.
+REMAP_CREATOR_IDENTIFIERS = {
+    new: old for old, new in REMAP_CREATOR_IDENTIFIERS.items()
+}
 
 
 class HoudiniCreatorBase(object):
@@ -32,7 +91,7 @@ class HoudiniCreatorBase(object):
         respective creator identifiers.
 
         Create `houdini_cached_legacy_instance` key for any legacy instances
-        detected in the scene as instances per family.
+        detected in the scene as instances per product type (legacy: family).
 
         Args:
             Dict[str, Any]: Shared data.
@@ -44,13 +103,27 @@ class HoudiniCreatorBase(object):
 
             nodes = []
             for id_type in [AYON_INSTANCE_ID, AVALON_INSTANCE_ID]:
-                nodes.extend(lsattr("id", id_type))
+                nodes.extend(
+                    lsattr("id", id_type, recurse_in_locked_nodes=False)
+                )
             for node in nodes:
+
+                # Exclude nodes that are not editable because they are
+                # inside a locked HDA, because those currently would fail
+                # to apply instance attributes, etc. - Fix #332
+                # TODO: Implement #333: Support creator instances in HDAs
+                if not node.isEditableInsideLockedHDA():
+                    continue
 
                 creator_identifier_parm = node.parm("creator_identifier")
                 if creator_identifier_parm:
                     # creator instance
                     creator_id = creator_identifier_parm.eval()
+
+                    # Allow legacy creator identifiers to be remapped
+                    creator_id = REMAP_CREATOR_IDENTIFIERS.get(
+                        creator_id, creator_id)
+
                     cache.setdefault(creator_id, []).append(node)
 
                 else:
@@ -74,7 +147,8 @@ class HoudiniCreatorBase(object):
         node_name,
         parent,
         node_type="geometry",
-        pre_create_data=None
+        pre_create_data=None,
+        instance_data=None
     ):
         """Create node representing instance.
 
@@ -84,6 +158,7 @@ class HoudiniCreatorBase(object):
             parent (str): Name of the parent node.
             node_type (str, optional): Type of the node.
             pre_create_data (Optional[Dict]): Pre create data.
+            instance_data (Optional[Dict]): Instance data.
 
         Returns:
             hou.Node: Newly created instance node.
@@ -101,8 +176,50 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
     selected_nodes = []
     settings_name = None
     add_publish_button = False
+    default_staging_dir = "$HIP/ayon"
+    enable_staging_path_management = True
+    skip_discovery = True
+
+    # Parameter names every instance node stores. Mirrors the private
+    # `__immutable_keys` and `__required_keys` of `CreatedInstance` in
+    # `ayon_core/pipeline/create/structures.py`. 'instance_id' is not
+    # stored, it comes from the node path.
+    instance_data_keys = (
+        # __immutable_keys
+        "id",
+        "productType",
+        "productBaseType",
+        "creator_identifier",
+        "creator_attributes",
+        "publish_attributes",
+        # __required_keys. 'productName' is stored as 'AYON_productName'
+        # to avoid clashing with Houdini's built-in 'productName' parameter
+        # (e.g. on the Karma ROP).
+        "folderPath",
+        "task",
+        "active",
+        "AYON_productName",
+        # Set by `CreatedInstance` but not in either list.
+        "variant",
+        # Legacy OpenPype keys, still read by `CreatedInstance`.
+        "asset",
+        "subset",
+        "family",
+    )
+    # Top-level keys a specific creator stores in addition to the above.
+    extra_instance_data_keys = ()
 
     settings_category = SETTINGS_CATEGORY
+
+    def get_instance_data_keys(self):
+        """Return the parameter names to read from the instance node.
+
+        Yields:
+            str: Parameter name.
+
+        """
+        yield from self.instance_data_keys
+        yield from self.extra_instance_data_keys
 
     def create(self, product_name, instance_data, pre_create_data):
         try:
@@ -123,7 +240,8 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
                 product_name,
                 "/out",
                 node_type,
-                pre_create_data
+                pre_create_data,
+                instance_data=instance_data
             )
 
             self.customize_node_look(instance_node)
@@ -131,11 +249,34 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
             instance_data["instance_node"] = instance_node.path()
             instance_data["instance_id"] = instance_node.path()
             instance_data["families"] = self.get_publish_families()
+            product_type = (
+                instance_data.get("productType")
+                or self.product_base_type
+            )
             instance = CreatedInstance(
-                self.product_type,
-                product_name,
-                instance_data,
-                self)
+                product_type=product_type,
+                product_base_type=self.product_base_type,
+                product_name=product_name,
+                data=instance_data,
+                creator=self)
+
+            if self.enable_staging_path_management:
+                staging_dir_info = self.get_staging_dir(instance)
+                staging_dir = staging_dir_info.directory
+
+                if self.expand_staging_dir:
+                    with hou.ScriptEvalContext(instance_node):
+                        # Expand vars only without expanding expressions
+                        #   to keep dynamic link to ROP parameters.
+                        staging_dir = expand_houdini_string(staging_dir)
+
+                self.set_node_staging_dir(
+                    instance_node,
+                    staging_dir,
+                    instance,
+                    pre_create_data
+                )
+
             self._add_instance_to_context(instance)
             self.imprint(instance_node, instance.data_to_store())
 
@@ -156,8 +297,10 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
 
         """
         for name in parameters:
+            parm = node.parm(name)
+            if not parm:
+                continue
             try:
-                parm = node.parm(name)
                 parm.lock(True)
             except AttributeError:
                 self.log.debug("missing lock pattern {}".format(name))
@@ -168,7 +311,12 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
         for instance in self.collection_shared_data[
                 "houdini_cached_instances"].get(self.identifier, []):
 
-            node_data = read(instance)
+            # Read only the declared keys so that other parameters on the
+            # node (e.g. ramps) are not collected as instance data.
+            node_data = read_parameters(
+                instance,
+                self.get_instance_data_keys()
+            )
 
             # Node paths are always the full node path since that is unique
             # Because it's the node's path it's not written into attributes
@@ -207,6 +355,14 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
         values.pop("instance_node", None)
         values.pop("instance_id", None)
         values.pop("families", None)
+
+        undeclared = set(values) - set(self.get_instance_data_keys())
+        if undeclared:
+            self.log.warning(
+                f"{self.identifier} stores keys that are not read back on "
+                f"collection: {', '.join(sorted(undeclared))}. "
+                "Add them to 'extra_instance_data_keys'."
+            )
         imprint(node, values, update=update)
 
     def remove_instances(self, instances):
@@ -288,12 +444,19 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
             "add_self_publish_button", False)
 
         # Apply Creator Settings
+        create_settings = project_settings["houdini"]["create"]
+        set_rop_output = create_settings["set_rop_output"]
+        self.enable_staging_path_management = set_rop_output["enabled"]
+        self.expand_staging_dir = set_rop_output["expand_vars"]
+        self.default_staging_dir = \
+            set_rop_output["default_output_dir"] or self.default_staging_dir
+
         settings_name = self.settings_name
         if settings_name is None:
             settings_name = self.__class__.__name__
 
-        settings = project_settings["houdini"]["create"]
-        settings = settings.get(settings_name)
+
+        settings = create_settings.get(settings_name)
         if settings is None:
             self.log.debug(
                 "No settings found for {}".format(self.__class__.__name__)
@@ -303,6 +466,77 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
         for key, value in settings.items():
             setattr(self, key, value)
 
+        self.product_type_items = self._convert_product_type_items(
+            self.product_type_items
+        )
+
+    def get_staging_dir(self, instance) -> Optional[StagingDir]:
+        """Get Staging Dir
+
+        Return the staging dir and persistence from instance.
+
+        This method falls back to the default output path defined in settings
+        `ayon+settings://houdini/general/rop_output/default_output_dir`
+
+        Args:
+            instance (CreatedInstance): Instance for which should be staging
+                dir gathered.
+
+        Returns:
+            Optional[StagingDir]: Staging dir path
+        """
+
+        staging_dir_info = super().get_staging_dir(instance)
+
+        if staging_dir_info is None:
+            staging_dir_info = StagingDir(
+                self.default_staging_dir,
+                is_persistent=False,
+                is_custom=True,
+            )
+
+        staging_dir_info.directory = (
+            staging_dir_info.directory
+            .replace("\\", "/")
+            .rstrip("/")
+        )
+
+        return staging_dir_info
+
+    def set_node_staging_dir(
+            self, node: hou.Node,
+            staging_dir: str,
+            instance: CreatedInstance,
+            pre_create_data: dict
+    ):
+        """Set Node Staging Dir
+
+        Args:
+            node (hou.Node): Houdini node to set its output directory.
+            staging_dir (str): Staging output directory.
+            instance (CreatedInstance): Instance object associated
+                with the given node.
+            pre_create_data(dict): Data based on pre creation attributes.
+
+        """
+
+        raise NotImplementedError(
+            f"{self.__class__.__name__} "
+            "doesn't implement `set_node_staging_dir`"
+        )
+
+
+class RenderLegacyProductTypeCreator(HoudiniCreator):
+    """Creator for Render ROPs to allow toggling between legacy product types
+    and the 'render' product type. This is mostly for backwards
+    compatibility. See #214."""
+
+    # Overriding `product_type` avoids linters complaining that the attribute
+    # is actually a property that can't be assigned to in `apply_settings`
+    # because it inherits as property from `Creator`.
+    product_base_type = "render"
+    product_type = "render"
+
 
 class HoudiniLoader(load.LoaderPlugin):
     """Base class for Houdini load plugins."""
@@ -310,14 +544,106 @@ class HoudiniLoader(load.LoaderPlugin):
     hosts = ["houdini"]
     settings_category = SETTINGS_CATEGORY
     use_ayon_entity_uri = False
+    collapse_paths_to_root_vars = False
+
+    @classmethod
+    def apply_settings(cls, project_settings):
+        # Prepare collapsible variable mapping using entries in `os.environ`
+        # that are set to the project root paths
+        cls.collapse_paths_to_root_vars: bool = (
+            project_settings["houdini"]["load"]
+            .get("collapse_path_to_project_root_vars", False)
+        )
+
+        super().apply_settings(project_settings)
+
+    @classmethod
+    def _get_collapsible_vars(cls) -> Dict[str, str]:
+        """Return which variables keys may be collapsed to if path starts with
+        the values."""
+        collapsible_vars = {}
+        for key, value in os.environ.items():
+            if key.startswith("AYON_PROJECT_ROOT_"):
+                if not value:
+                    continue
+                collapsible_vars[key] = value.replace("\\", "/")
+
+        # Sort by length to ensure that the longest matching key is first
+        # so that the nearest matching root is used
+        return {
+            key: value
+            for key, value
+            in sorted(collapsible_vars.items(),
+                      key=lambda x: len(x[1]),
+                      reverse=True)
+        }
 
     @classmethod
     def filepath_from_context(cls, context):
         if cls.use_ayon_entity_uri:
             return get_ayon_entity_uri_from_representation_context(context)
 
-        return super(HoudiniLoader, cls).filepath_from_context(context)
+        path = super().filepath_from_context(context)
 
+        # Remap project roots to the collapsible path variables
+        if cls.collapse_paths_to_root_vars:
+            collapsible_vars = cls._get_collapsible_vars()
+            if collapsible_vars:
+                match_path = path.replace("\\", "/")
+                for key, value in collapsible_vars.items():
+                    if match_path.startswith(value):
+                        # Replace start of string with the key
+                        path = f"${key}" + path[len(value):]
+                        break
+
+        return path
+
+    @staticmethod
+    def replace_with_frame_token(filepath):
+        """Replace with frame token
+
+        Replace the frame number within a filepath with
+        $F token followed by the correct frame padding.
+
+        Args:
+            filepath (str): file path to convert.
+        """
+
+        folder, filename = os.path.split(filepath)
+
+        # Assume the frame number is always the last digit
+        pattern = re.compile(r"""
+            (.*)                 # All before last frame separator (greedy)
+            ([._])               # Literal dot / underscore before frame number
+            (\d+)                # the frame number
+            (\.[^.]+(?:\..+)*)$  # extension (one or more dot segments)
+        """, re.VERBOSE)
+        match = pattern.match(filename)
+        head, sep, frame, tail = match.groups()
+        padding = len(frame)
+
+        filename = f"{head}{sep}$F{padding}{tail}"
+        return os.path.join(folder, filename)
+
+    def format_path(self, context):
+        """Format file path correctly for single file or file sequence.
+
+        Args:
+            context (dict): representation context to be loaded.
+
+        Returns:
+             str: Formatted path to be used by the input node.
+
+        """
+        path = self.filepath_from_context(context)
+        # The path is either a single file or sequence in a folder.
+        is_sequence = bool(context["representation"]["context"].get("frame"))
+        if is_sequence:
+            path = self.replace_with_frame_token(path)
+
+        path = os.path.normpath(path)
+        path = path.replace("\\", "/")
+        return path
 
 class HoudiniInstancePlugin(pyblish.api.InstancePlugin):
     """Base class for Houdini instance publish plugins."""
@@ -360,11 +686,12 @@ class HoudiniExtractorPlugin(publish.Extractor):
         rop_node = hou.node(instance.data["instance_node"])
         self.log.debug(f"Rendering {rop_node.path()}")
 
-        frames_to_fix = clique.parse(instance.data.get("frames_to_fix", ""),
-                                     "{ranges}")
-        if len(set(frames_to_fix)) < 2:
+        frames_to_fix_str = instance.data.get("frames_to_fix", "")
+        if not frames_to_fix_str:
             render_rop(rop_node)
             return
+
+        frames_to_fix = clique.parse(frames_to_fix_str, "{ranges}")
 
         # Render only frames to fix
         for frame_range in frames_to_fix.separate():

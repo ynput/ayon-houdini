@@ -1,7 +1,7 @@
 Operator:     ayon::generic_loader::1.0
 Label:        AYON Generic Loader
 Path:         oplib:/ayon::Object/generic_loader::1.0?ayon::Object/generic_loader::1.0
-Icon:         opdef:/ayon::Object/generic_loader::1.0?IconImage
+Icon:         opdef:/ayon::Lop/lop_import::1.0?AYON_icon.svg
 Table:        Object
 License:      
 Extra:        
@@ -10,12 +10,12 @@ Inputs:       0 to 0
 Subnet:       true
 Python:       false
 Empty:        false
-Modified:     Mon Dec 23 21:23:36 2024
+Modified:     Mon Jul 20 18:58:02 2026
 
 Operator:     ayon::generic_loader::1.0
 Label:        AYON Generic Loader
 Path:         oplib:/ayon::Sop/generic_loader::1.0?ayon::Sop/generic_loader::1.0
-Icon:         opdef:/ayon::Sop/generic_loader::1.0?IconImage
+Icon:         opdef:/ayon::Lop/lop_import::1.0?AYON_icon.svg
 Table:        Sop
 License:      
 Extra:        inputcolors='0 ' outputcolors='1 "RGB 0.700195 0.700195 0.700195" ' 
@@ -24,12 +24,12 @@ Inputs:       0 to 0
 Subnet:       true
 Python:       false
 Empty:        false
-Modified:     Mon Dec 23 21:24:01 2024
+Modified:     Mon Jul 20 18:59:22 2026
 
 Operator:     ayon::generic_loader::1.0
 Label:        AYON Generic Loader
 Path:         oplib:/ayon::Lop/generic_loader::1.0?ayon::Lop/generic_loader::1.0
-Icon:         opdef:/ayon::Lop/generic_loader::1.0?IconImage
+Icon:         opdef:/ayon::Lop/lop_import::1.0?AYON_icon.svg
 Table:        Lop
 License:      
 Extra:        
@@ -38,5 +38,5 @@ Inputs:       0 to 0
 Subnet:       true
 Python:       false
 Empty:        false
-Modified:     Mon Dec 23 21:20:34 2024
+Modified:     Mon Jul 20 16:52:01 2026
 

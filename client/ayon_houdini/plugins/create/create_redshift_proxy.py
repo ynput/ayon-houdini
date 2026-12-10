@@ -9,18 +9,24 @@ class CreateRedshiftProxy(plugin.HoudiniCreator):
     """Redshift Proxy"""
     identifier = "io.openpype.creators.houdini.redshiftproxy"
     label = "Redshift Proxy"
-    product_type = "redshiftproxy"
+    product_base_type = "redshiftproxy"
+    product_type = product_base_type
+
     icon = "magic"
+    description = "Export Redshift Proxy (.rs)"
 
     # Default render target
     render_target = "local"
+
+    def get_publish_families(self):
+        return ["redshiftproxy", "publish.hou"]
 
     def create(self, product_name, instance_data, pre_create_data):
 
         # Redshift provides a `Redshift_Proxy_Output` node type which shows
         # a limited set of parameters by default and is set to extract a
         # Redshift Proxy. However when "imprinting" extra parameters needed
-        # for OpenPype it starts showing all its parameters again. It's unclear
+        # for AYON it starts showing all its parameters again. It's unclear
         # why this happens.
         # TODO: Somehow enforce so that it only shows the original limited
         #       attributes of the Redshift_Proxy_Output node type
@@ -36,18 +42,25 @@ class CreateRedshiftProxy(plugin.HoudiniCreator):
 
         instance_node = hou.node(instance.get("instance_node"))
 
-        parms = {
-            "RS_archive_file": '$HIP/pyblish/{}.$F4.rs'.format(product_name),
-        }
+        parms = {}
 
         if self.selected_nodes:
             parms["RS_archive_sopPath"] = self.selected_nodes[0].path()
 
         instance_node.setParms(parms)
 
-        # Lock some Avalon attributes
-        to_lock = ["productType", "id", "prim_to_detail_pattern"]
+        # Lock some AYON attributes
+        to_lock = [
+            "productType",
+            "productBaseType",
+            "id",
+            "prim_to_detail_pattern"
+        ]
         self.lock_parameters(instance_node, to_lock)
+
+    def set_node_staging_dir(
+            self, node, staging_dir, instance, pre_create_data):
+        node.parm("RS_archive_file").set(f"{staging_dir}/$OS.$F4.rs")
 
     def get_network_categories(self):
         return [

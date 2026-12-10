@@ -2,12 +2,17 @@
 from collections import defaultdict
 
 import pyblish.api
-from ayon_core.pipeline import PublishValidationError
+from ayon_core.pipeline import (
+    PublishValidationError,
+    OptionalPyblishPluginMixin
+)
 
 from ayon_houdini.api import plugin
+from ayon_houdini.api.lib import update_mode_context
 
 
-class ValidateAbcPrimitiveToDetail(plugin.HoudiniInstancePlugin):
+class ValidateAbcPrimitiveToDetail(plugin.HoudiniInstancePlugin,
+                                   OptionalPyblishPluginMixin):
     """Validate Alembic ROP Primitive to Detail attribute is consistent.
 
     The Alembic ROP crashes Houdini whenever an attribute in the "Primitive to
@@ -23,6 +28,9 @@ class ValidateAbcPrimitiveToDetail(plugin.HoudiniInstancePlugin):
     label = "Validate Primitive to Detail (Abc)"
 
     def process(self, instance):
+        if not self.is_active(instance.data):
+            return
+
         invalid = self.get_invalid(instance)
         if invalid:
             raise PublishValidationError(
@@ -87,7 +95,8 @@ class ValidateAbcPrimitiveToDetail(plugin.HoudiniInstancePlugin):
 
         # Check if the primitive attribute exists
         frame = instance.data.get("frameStart", 0)
-        geo = output_node.geometryAtFrame(frame)
+        with update_mode_context(hou.updateMode.AutoUpdate):
+            geo = output_node.geometryAtFrame(frame)
 
         # If there are no primitives on the start frame then it might be
         # something that is emitted over time. As such we can't actually

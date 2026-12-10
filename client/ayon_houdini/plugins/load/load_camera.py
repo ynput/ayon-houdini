@@ -1,16 +1,18 @@
 from typing import Optional
 import hou
 
+import ayon_api
 from ayon_core.lib import EnumDef
-from ayon_core.pipeline import get_representation_path
 
 from ayon_houdini.api import (
     pipeline,
-    plugin
+    plugin,
 )
 from ayon_houdini.api.lib import (
     set_camera_resolution,
-    get_camera_from_container
+    get_camera_from_container,
+    find_active_network,
+    imprint,
 )
 
 
@@ -91,9 +93,12 @@ def transfer_non_default_values(src, dest, ignore=None):
 class CameraLoader(plugin.HoudiniLoader):
     """Load camera from an Alembic file"""
 
-    product_types = {"camera"}
+    product_base_types = {"camera"}
+    product_types = product_base_types
+
     label = "Load Camera (abc)"
-    representations = {"abc"}
+    representations = {"*"}
+    extensions = {"abc"}
     order = -10
 
     icon = "code-fork"
@@ -133,7 +138,6 @@ return aperture
         ]
 
     def load(self, context, name=None, namespace=None, options=None):
-
         # Format file name, Houdini only wants forward slashes
         file_path = self.filepath_from_context(context).replace("\\", "/")
 
@@ -163,7 +167,9 @@ return aperture
                        self.camera_aperture_expression) == "match_maya":
             self._match_maya_render_mask(camera)
 
-        set_camera_resolution(camera, entity=context["folder"])
+        set_camera_resolution(
+            camera, entity=self._get_resolution_entity(context)
+        )
         self[:] = nodes
 
         return pipeline.containerise(node_name,
@@ -174,17 +180,21 @@ return aperture
                                      suffix="")
 
     def update(self, container, context):
-        repre_entity = context["representation"]
         node = container["node"]
 
         # Update the file path
-        file_path = get_representation_path(repre_entity)
+        file_path = self.filepath_from_context(context)
         file_path = file_path.replace("\\", "/")
 
         # Update attributes
         node.setParms({"fileName": file_path,
-                       "representation": repre_entity["id"]})
+                       "representation": context["representation"]["id"]})
 
+        imprint(
+            node,
+            {"project_name": context["project"]["name"]},
+            update=True
+        )
         # Store the cam temporarily next to the Alembic Archive
         # so that we can preserve parm values the user set on it
         # after build hierarchy was triggered.
@@ -205,21 +215,40 @@ return aperture
 
         # Detect whether the camera was loaded with the "Match Maya render
         # mask" before. If so, we want to maintain that expression on update.
+        aperture_expression = get_expression(temp_camera.parm("aperture"))
         if (
-                self._match_maya_render_mask_expression
-                in get_expression(temp_camera.parm("aperture"))
+                aperture_expression is not None
+                and self._match_maya_render_mask_expression
+                in aperture_expression
         ):
             self._match_maya_render_mask(new_camera)
 
-        set_camera_resolution(new_camera)
+        set_camera_resolution(
+            new_camera, entity=self._get_resolution_entity(context)
+        )
 
         temp_camera.destroy()
 
     def switch(self, container, context):
         self.update(container, context)
 
-    def remove(self, container):
+    @staticmethod
+    def _get_resolution_entity(context):
+        """Return the task the version was published from, else its folder.
 
+        Falls back to the folder for versions published without a task or
+        when that task no longer exists.
+        """
+        task_id = context["version"].get("taskId")
+        if task_id:
+            task_entity = ayon_api.get_task_by_id(
+                context["project"]["name"], task_id, fields={"attrib"}
+            )
+            if task_entity:
+                return task_entity
+        return context["folder"]
+
+    def remove(self, container):
         node = container["node"]
         node.destroy()
 
@@ -252,3 +281,18 @@ return aperture
         expression = expression.replace("return ", "aperture = ")
         expression += self._match_maya_render_mask_expression
         parm.setExpression(expression, language=hou.exprLanguage.Python)
+
+    def create_load_placeholder_node(
+        self, node_name: str, placeholder_data: dict
+    ) -> hou.Node:
+        """Define how to create a placeholder node for this loader for the
+        Workfile Template Builder system."""
+        # Create node
+        network = find_active_network(
+            category=hou.objNodeTypeCategory(),
+            default="/obj"
+        )
+        node = network.createNode("null", node_name=node_name)
+        node.moveToGoodPosition()
+        return node
+

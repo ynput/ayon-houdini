@@ -8,15 +8,20 @@ import hou
 
 
 class CreateAlembicCamera(plugin.HoudiniCreator):
-    """Single baked camera from Alembic ROP."""
+    """Single baked camera from Alembic ROP"""
 
     identifier = "io.openpype.creators.houdini.camera"
     label = "Camera (Abc)"
-    product_type = "camera"
+    product_base_type = "camera"
+    product_type = product_base_type
     icon = "camera"
+    description = __doc__
 
     # Default render target
     render_target = "local"
+
+    def get_publish_families(self):
+        return ["camera", "publish.hou"]
 
     def create(self, product_name, instance_data, pre_create_data):
         import hou
@@ -33,8 +38,6 @@ class CreateAlembicCamera(plugin.HoudiniCreator):
 
         instance_node = hou.node(instance.get("instance_node"))
         parms = {
-            "filename": hou.text.expandString(
-                "$HIP/pyblish/{}.abc".format(product_name)),
             "use_sop_path": False,
         }
 
@@ -55,6 +58,10 @@ class CreateAlembicCamera(plugin.HoudiniCreator):
         self.lock_parameters(instance_node, to_lock)
 
         instance_node.parm("trange").set(1)
+
+    def set_node_staging_dir(
+            self, node, staging_dir, instance, pre_create_data):
+        node.parm("filename").set(f"{staging_dir}/$OS.abc")
 
     def get_network_categories(self):
         return [

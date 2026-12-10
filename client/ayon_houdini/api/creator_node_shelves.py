@@ -1,4 +1,4 @@
-"""Library to register OpenPype Creators for Houdini TAB node search menu.
+"""Library to register AYON Creators for Houdini TAB node search menu.
 
 This can be used to install custom houdini tools for the TAB search
 menu which will trigger a publish instance to be created interactively.
@@ -198,9 +198,9 @@ def install():
     # populate what we need to retrieve the list of creator plugins
     create_context = CreateContext(host, reset=False)
     create_context.reset_current_context()
-    create_context._reset_creator_plugins()
+    create_context.reset_plugins(discover_publish_plugins=False)
 
-    log.debug("Writing OpenPype Creator nodes to shelf: {}".format(filepath))
+    log.debug("Writing AYON Creator nodes to shelf: {}".format(filepath))
     tools = []
 
     with shelves_change_block():

@@ -19,8 +19,14 @@ return label
             <scriptItem id="ayon_version_up_workfile">
                 <label>Version Up Workfile</label>
                 <scriptCode><![CDATA[
-from ayon_core.pipeline.context_tools import version_up_current_workfile
-version_up_current_workfile()
+# Function 'save_next_version' was introduced in ayon-core 1.5.0
+try:
+    from ayon_core.pipeline.workfile import save_next_version
+except ImportError:
+    from ayon_core.pipeline.context_tools import (
+        version_up_current_workfile as save_next_version
+    )
+save_next_version()
 ]]></scriptCode>
                 <expression>
 from ayon_houdini.api.lib import is_version_up_workfile_menu_enabled
@@ -70,16 +76,6 @@ host_tools.show_scene_inventory(parent)
 ]]></scriptCode>
             </scriptItem>
 
-            <scriptItem id="library_load">
-                <label>Library...</label>
-                <scriptCode><![CDATA[
-import hou
-from ayon_core.tools.utils import host_tools
-parent = hou.qt.mainWindow()
-host_tools.show_library_loader(parent=parent)
-]]></scriptCode>
-            </scriptItem>
-
             <separatorItem/>
 
             <scriptItem id="workfiles">
@@ -105,6 +101,15 @@ ayon_houdini.api.lib.reset_framerange()
                 <scriptCode><![CDATA[
 import ayon_houdini.api.lib
 ayon_houdini.api.lib.update_houdini_vars_context_dialog()
+]]></scriptCode>
+            </scriptItem>
+
+            <separatorItem/>
+            <scriptItem id="clear_resolver_cache">
+                <label>Clear AYON USD Resolver Cache</label>
+                <scriptCode><![CDATA[
+from ayon_houdini.api.usd import clear_resolver_cache
+clear_resolver_cache()
 ]]></scriptCode>
             </scriptItem>
 

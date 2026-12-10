@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+from __future__ import annotations
+
 import sys
 import os
 import errno
@@ -7,13 +9,14 @@ import logging
 import json
 import clique
 from functools import lru_cache
+from typing import Iterable
 from contextlib import contextmanager
 
 import ayon_api
 
 import hou
 
-from ayon_core.lib import StringTemplate
+from ayon_core.lib import StringTemplate, get_version_from_path
 from ayon_core.settings import get_current_project_settings
 from ayon_core.pipeline import (
     Anatomy,
@@ -24,9 +27,6 @@ from ayon_core.pipeline import (
 from ayon_core.pipeline.create import CreateContext
 from ayon_core.pipeline.template_data import get_template_data
 from ayon_core.pipeline.context_tools import get_current_task_entity
-from ayon_core.pipeline.workfile.workfile_template_builder import (
-    TemplateProfileNotFound
-)
 from ayon_core.tools.utils import PopupUpdateKeys, SimplePopup
 from ayon_core.tools.utils.host_tools import get_tool_by_name
 
@@ -45,13 +45,13 @@ def get_entity_fps(entity=None):
     return entity["attrib"]["fps"]
 
 
-def get_output_parameter(node):
+def get_output_parameter(node: hou.Node) -> hou.Parm:
     """Return the render output parameter of the given node
 
     Example:
         root = hou.node("/obj")
         my_alembic_node = root.createNode("alembic")
-        get_output_parameter(my_alembic_node)
+        get_output_parameter(my_alembic_node).name()
         >>> "filename"
 
     Notes:
@@ -66,19 +66,45 @@ def get_output_parameter(node):
             future development.
 
     Args:
-        node(hou.Node): node instance
+        node (hou.Node): node instance
 
     Returns:
         hou.Parm
-    """
 
-    node_type = node.type().name()
+    Raises:
+        TypeError: If no built-in mapping applies and neither a configured
+            parameter nor a fallback parameter exists.
+    """
+    node_type: str = node.type().name()
+    explicit = get_explicit_output_parameter(node)
+    if explicit is not None:
+        return explicit
+
+    fallback = get_fallback_output_parameter(node)
+    if fallback is not None:
+        return fallback
+
+    raise TypeError("Node type '%s' not supported" % node_type)
+
+
+def get_explicit_output_parameter(node: hou.Node) -> "hou.Parm | None":
+    """Get the explicit output parameter for a Houdini node based on its type.
+
+    Args:
+        node (hou.Node): The Houdini node for which to find the explicit
+            output parameter.
+
+    Returns:
+        hou.Parm | None: The explicit output parameter if found,
+            otherwise None.
+    """
+    node_type: str = node.type().name()
 
     # Figure out which type of node is being rendered
     if node_type in {"alembic", "rop_alembic"}:
         return node.parm("filename")
     elif node_type == "arnold":
-        if node_type.evalParm("ar_ass_export_enable"):
+        if node.evalParm("ar_ass_export_enable"):
             return node.parm("ar_ass_file")
         return node.parm("ar_picture")
     elif node_type in {
@@ -89,6 +115,9 @@ def get_output_parameter(node):
     }:
         return node.parm("sopoutput")
     elif node_type == "comp":
+        return node.parm("copoutput")
+    elif node_type in {"image", "image_rop"}:
+        # Copernicus
         return node.parm("copoutput")
     elif node_type in {"karma", "opengl", "flipbook"}:
         return node.parm("picture")
@@ -106,9 +135,48 @@ def get_output_parameter(node):
         return node.parm("outputimage")
     elif node_type == "vray_renderer":
         return node.parm("SettingsOutput_img_file_path")
+    elif node_type == "PRT_ROPDriver":
+        return node.parm("file")
 
-    raise TypeError("Node type '%s' not supported" % node_type)
+    return None
 
+
+def get_fallback_output_parameter(node: hou.Node) -> hou.Parm | None:
+    """Get a fallback output parameter for a Houdini node if no specific
+    output parameter is set.
+
+    Args:
+        node (hou.Node): The Houdini node for which to find a fallback
+            output parameter.
+
+    Returns:
+        hou.Parm | None: The fallback output parameter if found,
+            otherwise None.
+    """
+    names = (
+        "vm_picture", "sopoutput", "dopoutput", "lopoutput", "picture",
+        "copoutput", "filename", "usdfile", "file", "output",
+        "outputfilepath", "outputimage", "outfile",
+    )
+    parms = [
+        parm
+        for parm in (
+            node.parm(name) for name in names
+        )
+        if parm is not None
+    ]
+    if len(parms) > 1:
+        raise TypeError(
+            "Ambiguous output parameter for node type '{}' on '{}', "
+            "candidates: {}. Please add an explicit output parameter "
+            "mapping for this node type.".format(
+                node.type().name(),
+                node.path(),
+                ", ".join(parm.name() for parm in parms),
+            )
+        )
+
+    return parms[0] if parms else None
 
 def get_lops_rop_context_options(
         ropnode: hou.RopNode) -> "dict[str, str | float]":
@@ -292,7 +360,7 @@ def render_rop(ropnode, frame_range=None):
         raise RuntimeError("Render failed: {0}".format(exc))
 
 
-def imprint(node, data, update=False):
+def imprint(node, data, update=False, folder="Extra", prefix=""):
     """Store attributes with value on a node
 
     Depending on the type of attribute it creates the correct parameter
@@ -312,6 +380,11 @@ def imprint(node, data, update=False):
         update (bool, optional): flag if imprint should update
             already existing data or leave them untouched and only
             add new.
+        folder (str, optional): The folder name to add new parms into.
+            Defaults to "Extra" due to legacy reasons.
+        prefix (str, optional): A prefix to add to the data to ensure
+            uniqueness. This prefix is added to the attribute name, but
+            not to the attribute labels.
 
     Returns:
         None
@@ -327,11 +400,12 @@ def imprint(node, data, update=False):
     update_parm_templates = []
     new_parm_templates = []
 
-    for key, value in data.items():
+    for label, value in data.items():
         if value is None:
             continue
 
-        parm_template = get_template_from_value(key, value)
+        key = prefix + label
+        parm_template = get_template_from_value(key, value, label=label)
 
         if key in current_parms:
             if node.evalParm(key) == value:
@@ -352,12 +426,12 @@ def imprint(node, data, update=False):
 
     # Add new parm templates
     if new_parm_templates:
-        parm_folder = parm_group.findFolder("Extra")
+        parm_folder = parm_group.findFolder(folder)
 
         # if folder doesn't exist yet, create one and append to it,
         # else append to existing one
         if not parm_folder:
-            parm_folder = hou.FolderParmTemplate("folder", "Extra")
+            parm_folder = hou.FolderParmTemplate("folder", folder)
             parm_folder.setParmTemplates(new_parm_templates)
             parm_group.append(parm_folder)
         else:
@@ -381,7 +455,7 @@ def imprint(node, data, update=False):
     node.setParmTemplateGroup(parm_group)
 
 
-def lsattr(attr, value=None, root="/"):
+def lsattr(attr, value=None, root="/", recurse_in_locked_nodes=True):
     """Return nodes that have `attr`
      When `value` is not None it will only return nodes matching that value
      for the given attribute.
@@ -390,6 +464,9 @@ def lsattr(attr, value=None, root="/"):
          value (object, Optional): The value to compare the attribute too.
             When the default None is provided the value check is skipped.
         root (str): The root path in Houdini to search in.
+        recurse_in_locked_nodes (bool): If True, the function will recurse
+            inside locked child nodes and include children of the locked
+            child nodes in the returned tuple.
     Returns:
         list: Matching nodes that have attribute with value.
     """
@@ -397,7 +474,9 @@ def lsattr(attr, value=None, root="/"):
         # Use allSubChildren() as allNodes() errors on nodes without
         # permission to enter without a means to continue of querying
         # the rest
-        nodes = hou.node(root).allSubChildren()
+        nodes = hou.node(root).allSubChildren(
+            recurse_in_locked_nodes=recurse_in_locked_nodes
+        )
         return [n for n in nodes if n.parm(attr)]
     return lsattrs({attr: value})
 
@@ -422,13 +501,11 @@ def lsattrs(attrs, root="/"):
     # the rest
     nodes = hou.node(root).allSubChildren()
     for node in nodes:
-        for attr in attrs:
-            if not node.parm(attr):
-                continue
-            elif node.evalParm(attr) != attrs[attr]:
-                continue
-            else:
-                matches.add(node)
+        if all(
+            node.parm(attr) and node.evalParm(attr) == value
+            for attr, value in attrs.items()
+        ):
+            matches.add(node)
 
     return list(matches)
 
@@ -458,6 +535,44 @@ def read(node):
                 # not a json
                 pass
         data[parameter.name()] = value
+
+    return data
+
+
+def read_parameters(node, names):
+    """Read only the requested parameters from a Houdini node.
+
+    Unlike :func:`read`, this intentionally does not iterate over all spare
+    parameters. This is useful for nodes that contain both AYON metadata and
+    arbitrary Houdini/HDA parameters whose values may not be serializable.
+    Names that do not exist on the node are skipped.
+
+    Args:
+        node (hou.Node): Houdini node.
+        names (Iterable[str]): Parameter names to read.
+
+    Returns:
+        dict: Values of the requested parameters that exist on the node.
+    """
+    data = {}
+    if not node:
+        return data
+
+    for name in names:
+        parameter = node.parm(name)
+        if parameter is None:
+            continue
+
+        value = parameter.eval()
+        # AYON stores dicts/lists/tuples in Houdini string parameters with
+        # this marker so they can be distinguished from ordinary strings.
+        if isinstance(value, str) and value.startswith(JSON_PREFIX):
+            try:
+                value = json.loads(value[len(JSON_PREFIX):])
+            except json.JSONDecodeError:
+                # Not JSON.
+                pass
+        data[name] = value
 
     return data
 
@@ -545,29 +660,32 @@ def get_main_window():
     return self._parent
 
 
-def get_template_from_value(key, value):
+def get_template_from_value(key, value, label=None):
+    if label is None:
+        label = key
+
     if isinstance(value, float):
         parm = hou.FloatParmTemplate(name=key,
-                                     label=key,
+                                     label=label,
                                      num_components=1,
                                      default_value=(value,))
     elif isinstance(value, bool):
         parm = hou.ToggleParmTemplate(name=key,
-                                      label=key,
+                                      label=label,
                                       default_value=value)
     elif isinstance(value, int):
         parm = hou.IntParmTemplate(name=key,
-                                   label=key,
+                                   label=label,
                                    num_components=1,
                                    default_value=(value,))
     elif isinstance(value, str):
         parm = hou.StringParmTemplate(name=key,
-                                      label=key,
+                                      label=label,
                                       num_components=1,
                                       default_value=(value,))
     elif isinstance(value, (dict, list, tuple)):
         parm = hou.StringParmTemplate(name=key,
-                                      label=key,
+                                      label=label,
                                       num_components=1,
                                       default_value=(
                                           JSON_PREFIX + json.dumps(value),))
@@ -787,6 +905,35 @@ def get_output_children(output_node, include_sops=True):
     return out_list
 
 
+def node_matches_filter(
+    node: hou.Node,
+    node_type_filter: hou.nodeTypeFilter,
+) -> bool:
+    """Check if the given node matches a hou.nodeTypeFilter.
+
+    Args:
+        node (hou.Node): The node to check.
+        node_type_filter (hou.nodeTypeFilter): The node type filter to check.
+
+    Returns:
+        bool: True if the node matches the node type filter, False otherwise.
+
+    """
+    if node_type_filter == hou.nodeTypeFilter.NoFilter:
+        return True
+
+    name = node.name()
+    parent = node.parent() or hou.root()
+
+    # houdini does not seem to have a simple "node matches filter" function
+    # so we repurpose the "recursiveGlob" function here
+    return node in parent.recursiveGlob(
+        pattern=name,
+        filter=node_type_filter,  # ty: ignore[invalid-argument-type]  hou-types has invalid type for filter
+        include_subnets=False,
+    )
+
+
 def get_resolution_from_entity(entity):
     """Get resolution from the given entity.
 
@@ -813,7 +960,7 @@ def get_resolution_from_entity(entity):
 
 
 def set_camera_resolution(camera, entity=None):
-    """Apply resolution to camera from task or folder entity.
+    """Apply resolution and pixel aspect to camera from task or folder entity.
 
     Arguments:
         camera (hou.OpNode): Camera node.
@@ -833,6 +980,16 @@ def set_camera_resolution(camera, entity=None):
         camera.parm("resx").set(resolution[0])
         camera.parm("resy").set(resolution[1])
 
+    pixel_aspect = entity["attrib"].get("pixelAspect")
+    aspect_parm = camera.parm("aspect")
+    if pixel_aspect is not None and aspect_parm.eval() != pixel_aspect:
+        print(
+            f"Setting camera pixel aspect: {camera.name()} -> {pixel_aspect}"
+        )
+        # Remove the Alembic archive channel expression, if any
+        aspect_parm.deleteAllKeyframes()
+        aspect_parm.set(pixel_aspect)
+
 
 def get_camera_from_container(container):
     """Get camera from container node. """
@@ -845,6 +1002,66 @@ def get_camera_from_container(container):
 
     assert len(cameras) == 1, "Camera instance must have only one camera"
     return cameras[0]
+
+
+def get_camera_from_alembic_rop(rop):
+    """Return the object an Alembic ROP exports from 'Root' and 'Objects'.
+
+    The ROP doesn't error when 'Root' and 'Objects' don't resolve to an
+    object, it writes an Alembic file without it, e.g. an empty camera
+    export. Following the same rules as the ROP lets callers check the
+    file will contain the camera before exporting.
+
+    The Alembic ROP resolves 'Objects' like this:
+
+    - 'Objects' must point to one object.
+    - The object must be below 'Root', with only object networks
+      in between.
+    - An 'Objects' path starting with `/` is used as is, and 'Root' can
+      be a non-object network, e.g. Root `/stage` with
+      `/stage/objnet/cam1`.
+    - An 'Objects' path not starting with `/` is looked up from the
+      top-most object network at or above 'Root', e.g. `/obj` for Root
+      `/obj/cameras`, and 'Root' must be an object network, e.g.
+      `/stage/objnet`, not `/stage`.
+
+    Patterns and relative parts like `..` don't resolve.
+
+    Args:
+        rop (hou.RopNode): The Alembic ROP node.
+
+    Returns:
+        Optional[hou.ObjNode]: The object the ROP exports, or None when
+            'Root' and 'Objects' don't resolve to a single object.
+    """
+    root = rop.parm("root").evalAsNode()
+    objects = rop.evalParm("objects").strip()
+    if root is None or root.path() == "/" or not objects:
+        return None
+
+    obj_category = hou.objNodeTypeCategory()
+    if objects.startswith("/"):
+        path = objects
+    elif root.childTypeCategory() != obj_category:
+        return None
+    else:
+        relative_root = root
+        while relative_root.parent().childTypeCategory() == obj_category:
+            relative_root = relative_root.parent()
+        path = f"{relative_root.path()}/{objects}"
+
+    # Patterns and multiple objects don't resolve to a node, and
+    # relative parts like `..` resolve to a different path.
+    node = hou.node(path)
+    if node is None or node.path() != path:
+        return None
+
+    parent = node.parent()
+    while parent != root:
+        if parent is None or parent.childTypeCategory() != obj_category:
+            return None
+        parent = parent.parent()
+    return node
 
 
 def get_current_context_template_data_with_entity_attrs():
@@ -893,6 +1110,23 @@ def get_current_context_template_data_with_entity_attrs():
     template_data["root"] = anatomy.roots
     template_data["folderAttributes"] = folder_attributes
     template_data["taskAttributes"] = task_attributes
+
+    # Add 'version' key with the current workfile version.
+    # We do not use `registered_host().get_current_workfile()` here because
+    # this method may be called `on_new()` during integration installation
+    # where the host itself is not yet registered.
+    filepath = hou.hipFile.path()
+    if (
+            os.path.basename(filepath) == "untitled.hip"
+            and not os.path.exists(filepath)
+    ):
+        filepath = None
+    version: int = 0
+    if filepath:
+        version_str = get_version_from_path(filepath)
+        if version_str:
+            version = int(version_str)
+    template_data["workfile_version"] = version
 
     return template_data
 
@@ -1005,8 +1239,8 @@ def update_houdini_vars_context():
             except OSError as e:
                 if e.errno != errno.EEXIST:
                     print(
-                        "Failed to create ${} dir. Maybe due to "
-                        "insufficient permissions.".format(var)
+                        f"Failed to create ${var} dir at '{new}'. "
+                        "Maybe due to insufficient permissions."
                     )
 
         hou.hscript("set {}={}".format(var, new))
@@ -1066,16 +1300,19 @@ def find_rop_input_dependencies(input_tuple):
 
     Returns:
         list of the RopNode.path() that can be found inside
-        the input tuple.
+        the input tuple, flattened into a single list.
     """
 
     out_list = []
+    if not input_tuple:
+        return out_list
+
     if isinstance(input_tuple[0], hou.RopNode):
-        return input_tuple[0].path()
+        return [input_tuple[0].path()]
 
     if isinstance(input_tuple[0], tuple):
         for item in input_tuple:
-            out_list.append(find_rop_input_dependencies(item))
+            out_list.extend(find_rop_input_dependencies(item))
 
     return out_list
 
@@ -1393,7 +1630,7 @@ def get_node_thumbnail(node, first_only=True):
     if first_only:
         return next(attached_images, None)
     else:
-        return attached_images
+        return list(attached_images)
 
 
 def find_active_network(category, default):
@@ -1411,11 +1648,11 @@ def find_active_network(category, default):
 
     Arguments:
         category (hou.NodeTypeCategory): The node network category type.
-        default (str): The default path to fallback to if no active pane
-            is found with the given category, e.g. "/obj"
+        default (Optional[str]): The default path to fallback to if no active
+            pane is found with the given category, e.g. "/obj"
 
     Returns:
-        hou.Node: The node network to return.
+        Optional[hou.Node]: The node network to return.
 
     """
     # Find network editors that are current tab of given category
@@ -1430,7 +1667,7 @@ def find_active_network(category, default):
             continue
 
         pwd = pane.pwd()
-        if pwd.type().category() != category:
+        if pwd.childTypeCategory() != category:
             continue
 
         if not pwd.isEditable():
@@ -1439,11 +1676,13 @@ def find_active_network(category, default):
         return pwd
 
     # Default to the fallback if no valid candidate was found
-    return hou.node(default)
+    if default is not None:
+        return hou.node(default)
+    return None
 
 
 def update_content_on_context_change():
-    """Update all Creator instances to current asset"""
+    """Update all Creator instances to current folder and task"""
     host = registered_host()
     context = host.get_current_context()
 
@@ -1472,7 +1711,7 @@ def prompt_reset_context():
     from ayon_core.tools.attribute_defs.dialog import (
         AttributeDefinitionsDialog
     )
-    from ayon_core.style import load_stylesheet
+    from .hda_utils import load_adapted_stylesheet
     from ayon_core.lib import BoolDef, UILabelDef
 
     definitions = [
@@ -1506,7 +1745,7 @@ def prompt_reset_context():
 
     dialog = AttributeDefinitionsDialog(definitions)
     dialog.setWindowTitle("Saving to different context.")
-    dialog.setStyleSheet(load_stylesheet())
+    dialog.setStyleSheet(load_adapted_stylesheet(dialog))
     if not dialog.exec_():
         return None
 
@@ -1525,14 +1764,17 @@ def prompt_reset_context():
 
 def start_workfile_template_builder():
     from .workfile_template_builder import (
-        build_workfile_template
+        trigger_on_new_file,
+        trigger_on_app_launch,
     )
-
-    log.info("Starting workfile template builder...")
-    try:
-        build_workfile_template(workfile_creation_enabled=True)
-    except TemplateProfileNotFound:
-        log.warning("Template profile not found. Skipping...")
+    host = registered_host()
+    if host.hou_initialized:
+        log.info("Starting workfile template builder...")
+        trigger_on_new_file()
+    else:
+        host.hou_initialized = True
+        if not host.get_current_workfile():
+            trigger_on_app_launch()
 
 
 def show_node_parmeditor(node):
@@ -1570,7 +1812,7 @@ def connect_file_parm_to_loader(file_parm: hou.Parm):
     If the parm is already connected to a generic loader node, go to that node.
     """
 
-    from .pipeline import get_or_create_avalon_container
+    from .pipeline import get_or_create_ayon_container
 
     referenced_parm = file_parm.getReferencedParm()
 
@@ -1582,7 +1824,7 @@ def connect_file_parm_to_loader(file_parm: hou.Parm):
             return
 
     # Create a generic loader node and reference its file parm
-    main_container = get_or_create_avalon_container()
+    main_container = get_or_create_ayon_container()
 
     node_name = f"{file_parm.node().name()}_{file_parm.name()}_loader"
     load_node = main_container.createNode("ayon::generic_loader",
@@ -1627,3 +1869,153 @@ def format_as_collections(
     result = [collection.format(pattern) for collection in collections]
     result.extend(remainder)
     return result
+
+
+def save_slapcomp_to_file(
+        slapcomp_out: hou.CopNode,
+        filepath: str
+):
+    """Save slapcomp to file
+
+    Args:
+    slapcomp_out (hou.CopNode): A Block to Geometry Copernicus node
+        to export as geometry.
+    filepath (str): where to save the slapcomp. It can be
+        a relative or absolute path.
+    """
+
+    sopnet = slapcomp_out.parent().createNode("sopnet")
+    copnet = sopnet.createNode("copnet")
+    blocktogeo = copnet.createNode("blocktogeo")
+    blocktogeo.parm("blockpath").set(slapcomp_out.path())
+
+    # Create the destination folder as `saveToFile`
+    # doesn't create missing intermediate directories.
+    try:
+        os.makedirs(os.path.dirname(filepath), exist_ok=True)
+    except OSError as e:
+        if e.errno != errno.EEXIST:
+            print(
+                f"Failed to create {os.path.dirname(filepath)}"
+                " dir. Maybe due to insufficient permissions."
+            )
+        raise
+
+    with update_mode_context(hou.updateMode.AutoUpdate):
+        copnet.geometry().saveToFile(filepath)
+
+    # Clean up.
+    sopnet.destroy()
+
+
+def expand_houdini_string(
+    text: str,
+    pattern=r"\$[a-zA-Z0-9_]+",
+    context: hou.OpNode | hou.Parm | None = None,
+) -> str:
+    r"""Expand Houdini String with More Control
+
+    It applies the `hou.text.expandString` function selectively.
+    Sometimes, we need to expand only Houdini variables like `$HIP`.
+    Other times, we want to expand only Houdini expressions,
+        such as `chs('AYON_productName')`.
+
+    Example Patterns:
+        \$[a-zA-Z0-9_]+  ➜ Any sub string that starts by a $ sign
+            followed by letters, numbders and underscores.
+        `[^`]+`  ➜ Any substring enclosed backticks.
+
+    Example:
+        >>> expand_houdini_string(
+                "~/documents/ayon/`chs('AYON_productName')`",
+                pattern=r"\$[a-zA-Z0-9_]+"
+            )
+        "~/documents/ayon/`chs('AYON_productName')`"
+        >>> expand_houdini_string(
+                "./ayon/`chs('AYON_productName')`",
+                pattern=r"\$[a-zA-Z0-9_]+"
+            )
+        "./ayon/`chs('AYON_productName')`"
+        >>> expand_houdini_string(
+                "$HIP/ayon/`chs('AYON_productName')`",
+                pattern=r"\$[a-zA-Z0-9_]+"
+            )
+        "H:/AYON/projects/AY_CG_demo/assets/characters/sloth/work/FX/ayon/`chs('AYON_productName')`"
+        >>> expand_houdini_string(
+                "$HIP/ayon/`chs('AYON_productName')`",
+                pattern= r"`[^`]+`"
+            )  # Used for HDA product.
+        "$HIP/ayon/"
+
+    Args:
+        text(str): text to expand.
+        pattern(str): regex pattern to apply.
+        context(hou.OpNode | hou.Parm | None): Node or parm to
+            evaluate in (`hou.ScriptEvalContext`), so local variables like
+            `$OS` and relative `chs()` references resolve correctly.
+            Defaults to the current node (`hou.pwd()`).
+
+    Returns:
+        str: expanded text.
+    """
+
+    def expand_match(match):
+        matched_string  = match.group(0)
+        return hou.text.expandString(matched_string)
+
+    if context is None:
+        return re.sub(pattern, expand_match, text)
+
+    with hou.ScriptEvalContext(context):
+        return re.sub(pattern, expand_match, text)
+
+
+def expand_houdini_vars(
+    text: str,
+    names: Iterable[str],
+    context: hou.OpNode | hou.Parm | None = None,
+) -> str:
+    """Expand the given Houdini variables in a string.
+
+    Matches whole variable names only (`HIP` does not match `$HIPNAME`),
+    with or without braces and with modifiers, e.g. `$HIP`, `${HIP}`,
+    `$HIP:h`.
+
+    Example:
+        >>> expand_houdini_vars("$HIP/ayon/$HIPNAME/cache.abc", {"HIP"})
+        "/path/to/hip/ayon/$HIPNAME/cache.abc"
+
+    Args:
+        text (str): Text to expand.
+        names (Iterable[str]): Variable names to expand, `$` prefix optional.
+        context (hou.OpNode | hou.Parm | None): Node or parm to
+            evaluate in.
+
+    Returns:
+        str: Text with only the given variables expanded.
+
+    """
+    names = "|".join(re.escape(name.removeprefix("$")) for name in names)
+    if not names:
+        return text
+    pattern = rf"\$\{{?(?:{names})\b(?::\w)*\}}?"
+    return expand_houdini_string(text, pattern, context=context)
+
+
+def disconnect_connection(connection: hou.NodeConnection):
+    """Disconnect a connection."""
+    connection.outputNode().setInput(
+        connection.inputIndex(),
+        None
+    )
+
+
+def disconnect_node(node: hou.Node, inputs: bool=True, outputs: bool=True):
+    """Disconnect all input and output connections on given node."""
+    # Remove in reverse so indices do not shift along the way
+    if inputs:
+        for conn in reversed(node.inputConnections()):
+            disconnect_connection(conn)
+    if outputs:
+        for conn in reversed(node.outputConnections()):
+            disconnect_connection(conn)

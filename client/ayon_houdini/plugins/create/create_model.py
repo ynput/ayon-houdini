@@ -20,15 +20,17 @@ import hou
 class CreateModel(plugin.HoudiniCreator):
     """Create Model"""
     identifier = "io.openpype.creators.houdini.model"
-    label = "Model"
-    product_type = "model"
+    label = "Model (Abc)"
+    product_base_type = "model"
+    product_type = product_base_type
     icon = "cube"
+    description = "Create a static model as Alembic file"
 
     # Default render target
     render_target = "local"
 
     def get_publish_families(self):
-        return ["model", "abc"]
+        return ["model", "abc", "publish.hou"]
 
     def create(self, product_name, instance_data, pre_create_data):
         instance_data.update({"node_type": "alembic"})
@@ -49,8 +51,6 @@ class CreateModel(plugin.HoudiniCreator):
             "prim_to_detail_pattern": "cbId",
             "format": 2,
             "facesets": 0,
-            "filename": hou.text.expandString(
-                "$HIP/pyblish/{}.abc".format(product_name))
         }
 
         if self.selected_nodes:
@@ -107,6 +107,10 @@ class CreateModel(plugin.HoudiniCreator):
         # Lock any parameters in this list
         to_lock = ["prim_to_detail_pattern"]
         self.lock_parameters(instance_node, to_lock)
+
+    def set_node_staging_dir(
+            self, node, staging_dir, instance, pre_create_data):
+        node.parm("filename").set(f"{staging_dir}/$OS.abc")
 
     def get_network_categories(self):
         return [

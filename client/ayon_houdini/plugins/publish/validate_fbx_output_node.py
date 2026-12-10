@@ -1,16 +1,20 @@
 # -*- coding: utf-8 -*-
 import pyblish.api
-from ayon_core.pipeline import PublishValidationError
+from ayon_core.pipeline import (
+    PublishValidationError,
+    OptionalPyblishPluginMixin
+)
 from ayon_houdini.api.action import (
     SelectInvalidAction,
     SelectROPAction,
 )
 from ayon_houdini.api import plugin
-from ayon_houdini.api.lib import get_obj_node_output
+from ayon_houdini.api.lib import get_obj_node_output, update_mode_context
 import hou
 
 
-class ValidateFBXOutputNode(plugin.HoudiniInstancePlugin):
+class ValidateFBXOutputNode(plugin.HoudiniInstancePlugin,
+                            OptionalPyblishPluginMixin):
     """Validate the instance Output Node.
 
     This will ensure:
@@ -27,6 +31,8 @@ class ValidateFBXOutputNode(plugin.HoudiniInstancePlugin):
     actions = [SelectROPAction, SelectInvalidAction]
 
     def process(self, instance):
+        if not self.is_active(instance.data):
+            return
 
         invalid = self.get_invalid(instance)
         if invalid:
@@ -75,7 +81,7 @@ class ValidateFBXOutputNode(plugin.HoudiniInstancePlugin):
                 invalid.append(output_node)  # empty_objs
                 cls.log.error(
                     "Output Node '%s' is empty!",
-                    node.path()
+                    output_node.path()
                 )
 
         # elif output_node is an ObjNode
@@ -84,10 +90,10 @@ class ValidateFBXOutputNode(plugin.HoudiniInstancePlugin):
             if out:
                 all_out_sops.append(out)
             else:
-                invalid.append(node)  # empty_objs
+                invalid.append(output_node)  # empty_objs
                 cls.log.error(
                     "Output Node '%s' is empty!",
-                    node.path()
+                    output_node.path()
                 )
 
         # elif output_node is a SopNode
@@ -118,7 +124,8 @@ class ValidateFBXOutputNode(plugin.HoudiniInstancePlugin):
                 continue
 
             frame = instance.data.get("frameStart", 0)
-            geo = sop_node.geometryAtFrame(frame)
+            with update_mode_context(hou.updateMode.AutoUpdate):
+                geo = sop_node.geometryAtFrame(frame)
             if len(geo.iterPrims()) == 0:
                 invalid.append(sop_node)  # empty_geometry
                 cls.log.error(

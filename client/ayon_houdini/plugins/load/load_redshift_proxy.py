@@ -1,28 +1,27 @@
-import os
-import re
 import hou
 
-from ayon_core.pipeline import get_representation_path
 from ayon_core.pipeline.load import LoadError
 
 from ayon_houdini.api import (
     pipeline,
-    plugin
+    plugin,
+    lib
 )
 
 
 class RedshiftProxyLoader(plugin.HoudiniLoader):
     """Load Redshift Proxy"""
 
-    product_types = {"redshiftproxy"}
+    product_base_types = {"redshiftproxy"}
+    product_types = product_base_types
     label = "Load Redshift Proxy"
-    representations = {"rs"}
+    representations = {"*"}
+    extensions = {"rs"}
     order = -10
     icon = "code-fork"
     color = "orange"
 
     def load(self, context, name=None, namespace=None, data=None):
-
         # Get the root node
         obj = hou.node("/obj")
 
@@ -44,9 +43,7 @@ class RedshiftProxyLoader(plugin.HoudiniLoader):
         # Enable by default
         container.setParms({
             "RS_objprop_proxy_enable": True,
-            "RS_objprop_proxy_file": self.format_path(
-                self.filepath_from_context(context),
-                context["representation"])
+            "RS_objprop_proxy_file": self.format_path(context)
         })
 
         # Remove the file node, it only loads static meshes
@@ -76,38 +73,35 @@ class RedshiftProxyLoader(plugin.HoudiniLoader):
     def update(self, container, context):
         repre_entity = context["representation"]
         # Update the file path
-        file_path = get_representation_path(repre_entity)
 
         node = container["node"]
         node.setParms({
-            "RS_objprop_proxy_file": self.format_path(
-                file_path, repre_entity)
+            "RS_objprop_proxy_file": self.format_path(context)
         })
 
         # Update attribute
         node.setParms({"representation": repre_entity["id"]})
+        lib.imprint(
+            node,
+            {"project_name": context["project"]["name"]},
+            update=True
+        )
 
     def remove(self, container):
-
         node = container["node"]
         node.destroy()
 
-    @staticmethod
-    def format_path(path, representation):
-        """Format file path correctly for single redshift proxy
-        or redshift proxy sequence."""
-        if not os.path.exists(path):
-            raise RuntimeError("Path does not exist: %s" % path)
+    def create_load_placeholder_node(
+        self, node_name: str, placeholder_data: dict
+    ) -> hou.Node:
+        """Define how to create a placeholder node for this loader for the
+        Workfile Template Builder system."""
+        # Create node
+        network = lib.find_active_network(
+            category=hou.objNodeTypeCategory(),
+            default="/obj"
+        )
+        node = network.createNode("null", node_name=node_name)
+        node.moveToGoodPosition()
+        return node
 
-        is_sequence = bool(representation["context"].get("frame"))
-        # The path is either a single file or sequence in a folder.
-        if is_sequence:
-            filename = re.sub(r"(.*)\.(\d+)\.(rs.*)", "\\1.$F4.\\3", path)
-            filename = os.path.join(path, filename)
-        else:
-            filename = path
-
-        filename = os.path.normpath(filename)
-        filename = filename.replace("\\", "/")
-
-        return filename

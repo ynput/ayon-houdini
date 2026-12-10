@@ -1,5 +1,7 @@
+import hou
+
 from ayon_core.pipeline import (
-    AVALON_CONTAINER_ID,
+    AYON_CONTAINER_ID,
 )
 from ayon_houdini.api import (
     plugin,
@@ -10,12 +12,14 @@ from ayon_houdini.api import (
 class USDReferenceLoader(plugin.HoudiniLoader):
     """Reference USD file in Solaris"""
 
-    product_types = {
+    product_base_types = {
         "usd",
         "usdCamera",
     }
+    product_types = product_base_types
     label = "Reference USD"
-    representations = {"usd", "usda", "usdlc", "usdnc", "abc"}
+    representations = {"*"}
+    extensions = {"usd", "usda", "usdlc", "usdnc", "abc"}
     order = -8
 
     icon = "code-fork"
@@ -24,7 +28,6 @@ class USDReferenceLoader(plugin.HoudiniLoader):
     use_ayon_entity_uri = False
 
     def load(self, context, name=None, namespace=None, data=None):
-        import hou
 
         # Format file name, Houdini only wants forward slashes
         file_path = self.filepath_from_context(context)
@@ -44,15 +47,16 @@ class USDReferenceLoader(plugin.HoudiniLoader):
 
         # Imprint it manually
         data = {
-            "schema": "openpype:container-2.0",
-            "id": AVALON_CONTAINER_ID,
+            "schema": "ayon:container-3.0",
+            "id": AYON_CONTAINER_ID,
             "name": node_name,
             "namespace": namespace,
             "loader": str(self.__class__.__name__),
             "representation": context["representation"]["id"],
+            "project_name": context["project"]["name"],
         }
 
-        # todo: add folder="Avalon"
+        # todo: add folder="AYON"
         lib.imprint(container, data)
 
         return container
@@ -68,8 +72,13 @@ class USDReferenceLoader(plugin.HoudiniLoader):
         node.setParms(
             {
                 "filepath1": file_path,
-                "representation": context["representation"]["id"],
+                "representation": context["representation"]["id"]
             }
+        )
+        lib.imprint(
+            node,
+            {"project_name": context["project"]["name"]},
+            update=True
         )
 
         # Reload files
@@ -82,3 +91,18 @@ class USDReferenceLoader(plugin.HoudiniLoader):
 
     def switch(self, container, context):
         self.update(container, context)
+
+    def create_load_placeholder_node(
+        self, node_name: str, placeholder_data: dict
+    ) -> hou.Node:
+        """Define how to create a placeholder node for this loader for the
+        Workfile Template Builder system."""
+        # Create node
+        network = lib.find_active_network(
+            category=hou.lopNodeTypeCategory(),
+            default="/stage"
+        )
+        node = network.createNode("null", node_name=node_name)
+        node.moveToGoodPosition()
+        return node
+

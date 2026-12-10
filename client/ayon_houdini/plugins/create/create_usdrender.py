@@ -21,11 +21,12 @@ def get_usd_rop_renderers():
     }
 
 
-class CreateUSDRender(plugin.HoudiniCreator):
+class CreateUSDRender(plugin.RenderLegacyProductTypeCreator):
     """USD Render ROP in /stage"""
     identifier = "io.openpype.creators.houdini.usdrender"
     label = "USD Render"
-    product_type = "usdrender"
+    product_base_type = "render"
+    product_type = product_base_type
     icon = "magic"
     description = "Create USD Render"
 
@@ -48,17 +49,6 @@ class CreateUSDRender(plugin.HoudiniCreator):
 
         instance_data.update({"node_type": "usdrender"})
 
-        # Override default value for the Export Chunk Size because if the
-        # a single USD file is written as opposed to per frame we want to
-        # ensure only one machine picks up that sequence
-        # TODO: Probably better to change the default somehow for just this
-        #    Creator on the HoudiniSubmitDeadline plug-in, if possible?
-        (
-            instance_data
-            .setdefault("publish_attributes", {})
-            .setdefault("HoudiniSubmitDeadlineUsdRender", {})["export_chunk"]
-        ) = 1000
-
         instance = super(CreateUSDRender, self).create(
             product_name,
             instance_data,
@@ -73,7 +63,10 @@ class CreateUSDRender(plugin.HoudiniCreator):
         if self.selected_nodes:
             parms["loppath"] = self.selected_nodes[0].path()
 
-        if pre_create_data.get("render_target") == "farm_split":
+        if pre_create_data.get("render_target") in {
+            "farm_split",
+            "local_export_farm_render",
+        }:
             # Do not trigger the husk render, only trigger the USD export
             parms["runcommand"] = False
             # By default, the render ROP writes out the render file to a
@@ -83,7 +76,7 @@ class CreateUSDRender(plugin.HoudiniCreator):
             # folder to our choice. The
             # `__render__.usd` (default name, defined by `lopoutput` parm)
             # in that folder will then be the file to render.
-            parms["savetodirectory_directory"] = "$HIP/render/usd/$HIPNAME/$OS"
+
             parms["lopoutput"] = "__render__.usd"
             parms["allframesatonce"] = True
 
@@ -106,8 +99,12 @@ class CreateUSDRender(plugin.HoudiniCreator):
         instance_node.setParms(parms)
 
         # Lock some AYON attributes
-        to_lock = ["productType", "id"]
+        to_lock = ["productType", "productBaseType", "id"]
         self.lock_parameters(instance_node, to_lock)
+
+    def set_node_staging_dir(
+            self, node, staging_dir, instance, pre_create_data):
+        node.parm("savetodirectory_directory").set(f"{staging_dir}/usd/$HIPNAME/$OS")
 
     def get_instance_attr_defs(self):
         """get instance attribute definitions.
@@ -119,7 +116,8 @@ class CreateUSDRender(plugin.HoudiniCreator):
             "local": "Local machine rendering",
             "local_no_render": "Use existing frames (local)",
             "farm": "Farm Rendering",
-            "farm_split": "Farm Rendering - Split export & render jobs",
+            "farm_split": "Farm Export & Farm Rendering",
+            "local_export_farm_render": "Local Export & Farm Rendering",
         }
 
         return [
@@ -161,3 +159,6 @@ class CreateUSDRender(plugin.HoudiniCreator):
         ]
 
         return attrs + self.get_instance_attr_defs()
+
+    def get_publish_families(self):
+        return ["render", "usdrender"]

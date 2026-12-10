@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """Fbx Loader for houdini. """
-from ayon_core.pipeline import get_representation_path
+import hou
+
 from ayon_houdini.api import (
     pipeline,
-    plugin
+    plugin,
+    lib
 )
 
 
@@ -16,12 +18,12 @@ class FbxLoader(plugin.HoudiniLoader):
 
     order = -10
 
-    product_types = {"*"}
+    product_base_types = {"*"}
+    product_types = product_base_types
     representations = {"*"}
     extensions = {"fbx"}
 
     def load(self, context, name=None, namespace=None, data=None):
-
         # get file path from context
         file_path = self.filepath_from_context(context)
         file_path = file_path.replace("\\", "/")
@@ -35,7 +37,7 @@ class FbxLoader(plugin.HoudiniLoader):
         self[:] = nodes
 
         # Call containerise function which does some automations for you
-        #  like moving created nodes to the AVALON_CONTAINERS subnetwork
+        #  like moving created nodes to the AYON_CONTAINERS subnetwork
         containerised_nodes = pipeline.containerise(
             node_name,
             namespace,
@@ -48,7 +50,6 @@ class FbxLoader(plugin.HoudiniLoader):
         return containerised_nodes
 
     def update(self, container, context):
-        repre_entity = context["representation"]
         node = container["node"]
         try:
             file_node = next(
@@ -59,16 +60,20 @@ class FbxLoader(plugin.HoudiniLoader):
             return
 
         # Update the file path from representation
-        file_path = get_representation_path(repre_entity)
+        file_path = self.filepath_from_context(context)
         file_path = file_path.replace("\\", "/")
 
         file_node.setParms({"file": file_path})
 
         # Update attribute
-        node.setParms({"representation": repre_entity["id"]})
+        node.setParms({"representation": context["representation"]["id"]})
+        lib.imprint(
+            node,
+            {"project_name": context["project"]["name"]},
+            update=True
+        )
 
     def remove(self, container):
-
         node = container["node"]
         node.destroy()
 
@@ -95,10 +100,8 @@ class FbxLoader(plugin.HoudiniLoader):
         it'll be much easier to build it in the root obj level.
 
         Afterwards, your tree will be automatically moved to
-        '/obj/AVALON_CONTAINERS' subnetwork.
+        '/obj/AYON_CONTAINERS' subnetwork.
         """
-        import hou
-
         # Get the root obj level
         obj = hou.node("/obj")
 
@@ -138,3 +141,18 @@ class FbxLoader(plugin.HoudiniLoader):
 
         # Return all the nodes
         return [parent_node, file_node, attribdelete, null]
+
+    def create_load_placeholder_node(
+        self, node_name: str, placeholder_data: dict
+    ) -> hou.Node:
+        """Define how to create a placeholder node for this loader for the
+        Workfile Template Builder system."""
+        # Create node
+        network = lib.find_active_network(
+            category=hou.objNodeTypeCategory(),
+            default="/obj"
+        )
+        node = network.createNode("null", node_name=node_name)
+        node.moveToGoodPosition()
+        return node
+

@@ -1,11 +1,6 @@
-import os
-import re
 import hou
 
-from ayon_core.pipeline import (
-    get_representation_path,
-    AVALON_CONTAINER_ID,
-)
+from ayon_core.pipeline import AYON_CONTAINER_ID
 from ayon_houdini.api import (
     pipeline,
     plugin,
@@ -13,30 +8,17 @@ from ayon_houdini.api import (
 )
 
 
-def get_image_avalon_container():
+def get_image_ayon_container():
     """The COP2 files must be in a COP2 network.
 
-    So we maintain a single entry point within AVALON_CONTAINERS,
+    So we maintain a single entry point within AYON_CONTAINERS,
     just for ease of use.
 
     """
-
-    path = pipeline.AVALON_CONTAINERS
-    avalon_container = hou.node(path)
-    if not avalon_container:
-        # Let's create avalon container secretly
-        # but make sure the pipeline still is built the
-        # way we anticipate it was built, asserting it.
-        assert path == "/obj/AVALON_CONTAINERS"
-
-        parent = hou.node("/obj")
-        avalon_container = parent.createNode(
-            "subnet", node_name="AVALON_CONTAINERS"
-        )
-
-    image_container = hou.node(path + "/IMAGES")
+    root_container = pipeline.get_or_create_ayon_container()
+    image_container = root_container.node("IMAGES")
     if not image_container:
-        image_container = avalon_container.createNode(
+        image_container = root_container.createNode(
             "cop2net", node_name="IMAGES"
         )
         image_container.moveToGoodPosition()
@@ -47,7 +29,7 @@ def get_image_avalon_container():
 class ImageLoader(plugin.HoudiniLoader):
     """Load images into COP2"""
 
-    product_types = {
+    product_base_types = {
         "imagesequence",
         "review",
         "render",
@@ -55,21 +37,17 @@ class ImageLoader(plugin.HoudiniLoader):
         "image",
         "online",
     }
+    product_types = product_base_types
     label = "Load Image (COP2)"
     representations = {"*"}
-    order = -10
+    order = -9
 
     icon = "code-fork"
     color = "orange"
 
     def load(self, context, name=None, namespace=None, data=None):
-
-        # Format file name, Houdini only wants forward slashes
-        path = self.filepath_from_context(context)
-        path = self.format_path(path, representation=context["representation"])
-
         # Get the root node
-        parent = get_image_avalon_container()
+        parent = get_image_ayon_container()
 
         # Define node name
         namespace = namespace if namespace else context["folder"]["name"]
@@ -78,22 +56,23 @@ class ImageLoader(plugin.HoudiniLoader):
         node = parent.createNode("file", node_name=node_name)
         node.moveToGoodPosition()
 
-        parms = {"filename1": path}
+        parms = {"filename1": self.format_path(context)}
         parms.update(self.get_colorspace_parms(context["representation"]))
 
         node.setParms(parms)
 
         # Imprint it manually
         data = {
-            "schema": "openpype:container-2.0",
-            "id": AVALON_CONTAINER_ID,
+            "schema": "ayon:container-3.0",
+            "id": AYON_CONTAINER_ID,
             "name": node_name,
             "namespace": namespace,
             "loader": str(self.__class__.__name__),
             "representation": context["representation"]["id"],
+            "project_name": context["project"]["name"],
         }
 
-        # todo: add folder="Avalon"
+        # todo: add folder="AYON"
         lib.imprint(node, data)
 
         return node
@@ -103,21 +82,21 @@ class ImageLoader(plugin.HoudiniLoader):
         node = container["node"]
 
         # Update the file path
-        file_path = get_representation_path(repre_entity)
-        file_path = self.format_path(file_path, repre_entity)
-
         parms = {
-            "filename1": file_path,
-            "representation": repre_entity["id"],
+            "filename1": self.format_path(context),
+            "representation": repre_entity["id"]
         }
-
+        lib.imprint(
+            node,
+            {"project_name": context["project"]["name"]},
+            update=True
+        )
         parms.update(self.get_colorspace_parms(repre_entity))
 
         # Update attributes
         node.setParms(parms)
 
     def remove(self, container):
-
         node = container["node"]
 
         # Let's clean up the IMAGES COP2 network
@@ -130,30 +109,6 @@ class ImageLoader(plugin.HoudiniLoader):
 
         if not parent.children():
             parent.destroy()
-
-    @staticmethod
-    def format_path(path, representation):
-        """Format file path correctly for single image or sequence."""
-        if not os.path.exists(path):
-            raise RuntimeError("Path does not exist: %s" % path)
-
-        ext = os.path.splitext(path)[-1]
-
-        is_sequence = bool(representation["context"].get("frame"))
-        # The path is either a single file or sequence in a folder.
-        if not is_sequence:
-            filename = path
-        else:
-            filename = re.sub(r"(.*)\.(\d+){}$".format(re.escape(ext)),
-                              "\\1.$F4{}".format(ext),
-                              path)
-
-            filename = os.path.join(path, filename)
-
-        filename = os.path.normpath(filename)
-        filename = filename.replace("\\", "/")
-
-        return filename
 
     def get_colorspace_parms(self, representation: dict) -> dict:
         """Return the color space parameters.
@@ -184,5 +139,21 @@ class ImageLoader(plugin.HoudiniLoader):
                 "ocio_space": colorspace
             }
 
+        return {}
+
     def switch(self, container, representation):
         self.update(container, representation)
+
+    def create_load_placeholder_node(
+        self, node_name: str, placeholder_data: dict
+    ) -> hou.Node:
+        """Define how to create a placeholder node for this loader for the
+        Workfile Template Builder system."""
+        # Create node
+        network = lib.find_active_network(
+            category=hou.cop2NodeTypeCategory(),
+            default="/img/copnet1"
+        )
+        node = network.createNode("null", node_name=node_name)
+        node.moveToGoodPosition()
+        return node

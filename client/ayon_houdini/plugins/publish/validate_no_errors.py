@@ -2,18 +2,31 @@
 import hou
 
 import pyblish.api
-from ayon_core.pipeline import PublishValidationError
+from ayon_core.pipeline import (
+    PublishValidationError,
+    OptionalPyblishPluginMixin
+)
 
 from ayon_houdini.api import plugin
+from ayon_houdini.api.lib import update_mode_context
+
+
+def cook(node, **kwargs):
+    """Cook the node, leaving cook errors to be read from `node.errors()`."""
+    try:
+        node.cook(**kwargs)
+    except hou.OperationFailed:
+        pass
 
 
 def cook_in_range(node, start, end):
     current = hou.intFrame()
-    if start >= current >= end:
-        # Allow cooking current frame since we're in frame range
-        node.cook(force=False)
-    else:
-        node.cook(force=False, frame_range=(start, start))
+    with update_mode_context(hou.updateMode.AutoUpdate):
+        if start <= current <= end:
+            # Allow cooking current frame since we're in frame range
+            cook(node, force=False)
+        else:
+            cook(node, force=False, frame_range=(start, start))
 
 
 def get_errors(node):
@@ -24,18 +37,22 @@ def get_errors(node):
 
     """
     if node.errors() and node.needsToCook():
-        node.cook()
+        with update_mode_context(hou.updateMode.AutoUpdate):
+            cook(node)
 
     return node.errors()
 
 
-class ValidateNoErrors(plugin.HoudiniInstancePlugin):
+class ValidateNoErrors(plugin.HoudiniInstancePlugin,
+                       OptionalPyblishPluginMixin):
     """Validate the Instance has no current cooking errors."""
 
     order = pyblish.api.ValidatorOrder
     label = "Validate no errors"
 
     def process(self, instance):
+        if not self.is_active(instance.data):
+            return
 
         if not instance.data.get("instance_node"):
             self.log.debug(

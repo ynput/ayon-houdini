@@ -1,12 +1,17 @@
 # -*- coding: utf-8 -*-
 import hou
 import pyblish.api
-from ayon_core.pipeline import PublishValidationError
+from ayon_core.pipeline import (
+    PublishValidationError,
+    OptionalPyblishPluginMixin
+)
 
 from ayon_houdini.api import plugin
+from ayon_houdini.api.lib import update_mode_context
 
 
-class ValidateAlembicInputNode(plugin.HoudiniInstancePlugin):
+class ValidateAlembicInputNode(plugin.HoudiniInstancePlugin,
+                               OptionalPyblishPluginMixin):
     """Validate that the node connected to the output is correct.
 
     The connected node cannot be of the following types for Alembic:
@@ -20,6 +25,9 @@ class ValidateAlembicInputNode(plugin.HoudiniInstancePlugin):
     label = "Validate Input Node (Abc)"
 
     def process(self, instance):
+        if not self.is_active(instance.data):
+            return
+
         invalid = self.get_invalid(instance)
         if invalid:
             raise PublishValidationError(
@@ -52,7 +60,8 @@ class ValidateAlembicInputNode(plugin.HoudiniInstancePlugin):
             return
 
         frame = instance.data.get("frameStart", 0)
-        geo = output_node.geometryAtFrame(frame)
+        with update_mode_context(hou.updateMode.AutoUpdate):
+            geo = output_node.geometryAtFrame(frame)
 
         invalid = False
         for prim_type in invalid_prim_types:

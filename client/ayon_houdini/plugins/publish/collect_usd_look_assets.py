@@ -2,13 +2,15 @@ import re
 
 import os
 import glob
-from typing import List, Optional
+from typing import Dict, List, Optional
 import dataclasses
 
 import pyblish.api
+
 from pxr import Sdf
 
 from ayon_houdini.api import plugin
+from ayon_houdini.api.usd import get_layer_save_path
 
 
 # Colorspace attributes differ per renderer implementation in the USD data
@@ -30,7 +32,8 @@ class Resource:
     attribute: str            # property path
     source: str               # unresolved source path
     files: List[str]          # resolve list of files, e.g. multiple for <UDIM>
-    color_space: str = None   # colorspace of the resource
+    color_space: Optional[str] = None  # colorspace of the resource
+    resolved_source: Optional[str] = None  # anchored path for relative sources
 
 
 def get_layer_property_paths(layer: Sdf.Layer) -> List[Sdf.Path]:
@@ -66,7 +69,7 @@ class CollectUsdLookAssets(plugin.HoudiniInstancePlugin):
     hosts = ["houdini"]
     families = ["look"]
 
-    exclude_suffixes = [".usd", ".usda", ".usdc", ".usdz", ".abc", ".vbd"]
+    exclude_suffixes = [".usd", ".usda", ".usdc", ".usdz", ".abc", ".vdb"]
 
     def process(self, instance):
 
@@ -83,10 +86,17 @@ class CollectUsdLookAssets(plugin.HoudiniInstancePlugin):
         # any textures are remapped to their 'relative' publish path.
         # All textures will be in a relative `./resources/` folder
         remap = {}
+        destination_names: Dict[str, str] = {}
         for resource in instance_resources:
             source = resource.source
-            name = os.path.basename(source)
-            remap[os.path.normpath(source)] = f"./resources/{name}"
+            name = os.path.basename(source.replace("\\", "/"))
+            destination_name = destination_names.setdefault(
+                os.path.normcase(name), name
+            )
+            target_path = f"./resources/{destination_name}"
+            remap[os.path.normpath(source)] = target_path
+            if resource.resolved_source:
+                remap[os.path.normpath(resource.resolved_source)] = target_path
         instance.data["assetRemap"] = remap
 
         # Store resources on instance
@@ -111,11 +121,14 @@ class CollectUsdLookAssets(plugin.HoudiniInstancePlugin):
                     file_label = f"- {filepath}"
                 all_files.append(file_label)
 
-        self.log.info(
-            "Collected assets:\n{}".format(
-                "\n".join(all_files)
+        if all_files:
+            self.log.info(
+                "Collected assets:\n{}".format(
+                    "\n".join(all_files)
+                )
             )
-        )
+        else:
+            self.log.debug("Collected no assets")
 
     def get_layer_assets(self, layers: List[Sdf.Layer]) -> List[Resource]:
         # TODO: Correctly resolve paths using Asset Resolver.
@@ -135,23 +148,81 @@ class CollectUsdLookAssets(plugin.HoudiniInstancePlugin):
                 if spec.typeName != "asset":
                     continue
 
+                # Skip Houdini procedurals
+                if self._is_houdini_procedural_path(path):
+                    continue
+
+                if spec.default is None:
+                    # This may happen if no default value is authored. Likely
+                    # the property is animated or only custom metadata is set
+                    # for the property's opinion.
+                    # TODO: Support detecting animated asset path values
+                    #  Houdini makes it non-trivial
+                    #  to key material parameters so for now we'll assume the
+                    #  user did not animate asset paths making this low prio.
+                    self.log.debug(
+                        f"Skipping spec {path} due to no default value."
+                    )
+                    continue
+
                 asset: Sdf.AssetPath = spec.default
-                base, ext = os.path.splitext(asset.path)
-                if ext in self.exclude_suffixes:
+                if not asset.path:
                     continue
 
                 filepath = asset.path.replace("\\", "/")
+                base, ext = os.path.splitext(filepath)
+                if ext in self.exclude_suffixes:
+                    continue
+
+                # Skip AYON entity URIs because these represent already
+                # published files.
+                if filepath.startswith(("ayon://", "ayon+entity://")):
+                    self.log.debug(
+                        "Skipping AYON Entity URI at "
+                        f"'{path}': {filepath}"
+                    )
+                    continue
+
+                # Anchor relative paths to absolute paths
+                resolved_source = None
+                if filepath.startswith(("./", "../")):
+                    # USD can't anchor to anonymous layers because it doesn't
+                    # know where it exists - however, Houdini layers can have
+                    # dedicated save paths, and hence could resolve paths
+                    # relative to that.
+                    if layer.anonymous:
+                        layer_path = get_layer_save_path(layer)
+                        if layer_path:
+                            folder = os.path.dirname(layer_path)
+                            filepath = os.path.normpath(
+                                os.path.join(folder, filepath)
+                            ).replace("\\", "/")
+                            resolved_source = filepath
+                        else:
+                            self.log.warning(
+                                "Cannot resolve relative path because the "
+                                "USD layer has no save path for attribute "
+                                f"'{path}': {filepath}"
+                            )
+                            filepath = None
+                    else:
+                        filepath = Sdf.ComputeAssetPathRelativeToLayer(
+                            layer, filepath
+                        )
+                        resolved_source = filepath
 
                 # Expand <UDIM> to all files of the available files on disk
                 # TODO: Add support for `<TILE>`
                 # TODO: Add support for `<ATTR:name INDEX:name DEFAULT:value>`
-                if "<UDIM>" in filepath.upper():
+                if filepath is None:
+                    files = []
+                elif "<UDIM>" in filepath.upper():
                     pattern = re.sub(
                         r"<UDIM>",
                         # UDIM is always four digits
                         "[0-9]" * 4,
-                        filepath,
-                        flags=re.IGNORECASE
+                        glob.escape(filepath),
+                        flags=re.IGNORECASE,
                     )
                     files = glob.glob(pattern)
                 else:
@@ -165,7 +236,8 @@ class CollectUsdLookAssets(plugin.HoudiniInstancePlugin):
                     attribute=path.pathString,
                     source=asset.path,
                     files=files,
-                    color_space=colorspace
+                    color_space=colorspace,
+                    resolved_source=resolved_source,
                 )
                 resources.append(resource)
 
@@ -173,6 +245,11 @@ class CollectUsdLookAssets(plugin.HoudiniInstancePlugin):
         resources.sort(key=lambda r: r.source)
 
         return resources
+
+    def _is_houdini_procedural_path(self, path: Sdf.Path) -> bool:
+        """Return whether path represents a Houdini procedural asset path."""
+        procedural_marker = "houdini:procedural:path"
+        return procedural_marker in path.pathString
 
     def get_colorspace(self, spec: Sdf.AttributeSpec) -> Optional[str]:
         """Return colorspace for a Asset attribute spec.
@@ -225,8 +302,23 @@ class CollectUsdLookResourceTransfers(plugin.HoudiniInstancePlugin):
 
         resources_dir = instance.data["resourcesDir"]
         transfers = instance.data.setdefault("transfers", [])
+        seen = {
+            (
+                os.path.normcase(os.path.normpath(src)),
+                os.path.normcase(os.path.normpath(dest)),
+            )
+            for src, dest in transfers
+        }
         for resource in instance.data.get("resources", []):
             for src in resource["files"]:
-                dest = os.path.join(resources_dir, os.path.basename(src))
+                name = os.path.basename(src.replace("\\", "/"))
+                dest = os.path.join(resources_dir, name)
+                key = (
+                    os.path.normcase(os.path.normpath(src)),
+                    os.path.normcase(os.path.normpath(dest)),
+                )
+                if key in seen:
+                    continue
+                seen.add(key)
                 transfers.append((src, dest))
                 self.log.debug("Registering transfer: %s -> %s", src, dest)

@@ -7,11 +7,11 @@ from ayon_server.settings import (
 # Publish Plugins
 class CollectAssetHandlesModel(BaseSettingsModel):
     """Collect Frame Range
-    Disable this if you want the publisher to
-    ignore start and end handles specified in the
-    asset data for publish instances
+    Disable this if you want the publisher to ignore start and end handles
+    specified in the task or folder data for publish instances.
     """
     use_asset_handles: bool = SettingsField(
+        False,
         title="Use asset handles")
 
 
@@ -58,14 +58,14 @@ def product_types_enum():
 
 
 class CollectFilesForCleaningUpModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    enabled: bool = SettingsField(False, title="Enabled")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
 
     families: list[str] = SettingsField(
         default_factory=list,
         enum_resolver=product_types_enum,
-        conditionalEnum=True,
+        conditional_enum=True,
         title="Product Types"
     )
 
@@ -89,8 +89,8 @@ class CollectFramesFixDefHouModel(BaseSettingsModel):
 
 
 class ValidateWorkfilePathsModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
-    optional: bool = SettingsField(title="Optional")
+    enabled: bool = SettingsField(False, title="Enabled")
+    optional: bool = SettingsField(False, title="Optional")
     node_types: list[str] = SettingsField(
         default_factory=list,
         title="Node Types"
@@ -102,9 +102,24 @@ class ValidateWorkfilePathsModel(BaseSettingsModel):
 
 
 class BasicEnabledStatesModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    enabled: bool = SettingsField(False, title="Enabled")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
+
+
+class ValidateUsdLookDisallowedTypesModel(BasicEnabledStatesModel):
+    disallowed_types: list[str] = SettingsField(
+        default_factory=list,
+        title="Disallowed Types",
+        description=(
+            "Disallowed types for look product. "
+            "This should be USD schema types like:\n"
+            "- `UsdGeomBoundable` for Meshes/Lights/Procedurals\n"
+            "- `UsdRenderSettingsBase` for Render Settings\n"
+            "- `UsdRenderVar` for Render Var\n"
+            "- `UsdGeomCamera` for Cameras"
+        )
+    )
 
 
 class ExtractUsdModel(BaseSettingsModel):
@@ -136,31 +151,95 @@ class PublishPluginsModel(BaseSettingsModel):
         default_factory=CollectLocalRenderInstancesModel,
         title="Collect Local Render Instances"
     )
+    CollectKarmaXPUDisableCPU: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Disable CPU (Karma XPU)",
+        description=(
+            "Set KARMA_XPU_DISABLE_EMBREE_DEVICE=1 on farm renders so "
+            "Karma XPU renders on GPU devices only. 'Active' is the "
+            "default state of the toggle in the publisher."
+        )
+    )
+    ValidateAbcPrimitiveToDetail: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Validate Abc Primitive To Detail",
+        description="Validate Alembic ROP Primitive to Detail "
+                    "attribute is consistent.",
+        section="Validators")
+    ValidateAlembicInputNode: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Validate Alembic Input Node",
+        description="Validate that the node connected "
+                    "to the output is correct."
+    )
+    ValidatePrimitiveHierarchyPaths: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Validate Primitive Hierarchy Paths",
+        description="Validate all primitives build hierarchy from"
+                    " attribute when enabled."
+    )
+    ValidateFBXOutputNode: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Validate FBX Output Node",
+        description="Validate the instance Output Node."
+    )
     ValidateInstanceInContextHoudini: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
-        title="Validate Instance is in same Context",
-        section="Validators")
+        title="Validate Instance is in same Context")
     ValidateMeshIsStatic: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
         title="Validate Mesh is Static")
+    ValidateNoErrors: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Validate No Errors",
+        description="Validate the Instance has no current cooking errors."
+    )
+    ValidateSingleFrame: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Validate Single Frame")
+    ValidateSopOutputNode: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Validate Sop Output Node",
+        description="Validate the instance SOP Output Node."
+    )
     ValidateReviewColorspace: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
         title="Validate Review Colorspace")
-    ValidateSubsetName: BasicEnabledStatesModel = SettingsField(
+    ValidateProductName: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
-        title="Validate Subset Name")
+        title="Validate Product Name")
     ValidateUnrealStaticMeshName: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
         title="Validate Unreal Static Mesh Name")
+    ValidateVDBOutputNode: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Validate VDB Output Node",
+        description="Validate that the node connected to "
+                    "the output node is of type VDB."
+    )
     ValidateWorkfilePaths: ValidateWorkfilePathsModel = SettingsField(
         default_factory=ValidateWorkfilePathsModel,
         title="Validate workfile paths settings")
     ValidateUsdLookAssignments: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
         title="Validate USD Look Assignments")
+    ValidateUsdLookDisallowedTypes: ValidateUsdLookDisallowedTypesModel = (
+        SettingsField(
+            default_factory=ValidateUsdLookDisallowedTypesModel,
+            title="Validate USD Look Disallowed Types"
+        )
+    )
     ValidateUSDRenderProductPaths: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
         title="Validate USD Render Product Paths")
+    ValidateUSDRenderTiles: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Validate USD Render Tiles",
+        description=(
+            "Validate that a USD Render ROP rendering tiles writes EXR files"
+            " without a denoiser, and uses a split farm render when it does"
+            " not stitch the tiles itself.")
+    )
     ValidateRenderResolution: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
         title="Validate USD Render Resolution",
@@ -205,6 +284,31 @@ DEFAULT_HOUDINI_PUBLISH_SETTINGS = {
             ]
         }
     },
+    "CollectKarmaXPUDisableCPU": {
+        "enabled": True,
+        "optional": True,
+        "active": False
+    },
+    "ValidateAbcPrimitiveToDetail": {
+        "enabled": True,
+        "optional": False,
+        "active": True
+    },
+    "ValidateAlembicInputNode": {
+        "enabled": True,
+        "optional": False,
+        "active": True
+    },
+    "ValidatePrimitiveHierarchyPaths": {
+        "enabled": True,
+        "optional": False,
+        "active": True
+    },
+    "ValidateFBXOutputNode": {
+        "enabled": True,
+        "optional": False,
+        "active": True
+    },
     "ValidateInstanceInContextHoudini": {
         "enabled": True,
         "optional": True,
@@ -215,12 +319,27 @@ DEFAULT_HOUDINI_PUBLISH_SETTINGS = {
         "optional": True,
         "active": True
     },
+    "ValidateNoErrors": {
+        "enabled": True,
+        "optional": False,
+        "active": True
+    },
+    "ValidateSingleFrame": {
+        "enabled": True,
+        "optional": False,
+        "active": True
+    },
+    "ValidateSopOutputNode": {
+        "enabled": True,
+        "optional": False,
+        "active": True
+    },
     "ValidateReviewColorspace": {
         "enabled": True,
         "optional": True,
         "active": True
     },
-    "ValidateSubsetName": {
+    "ValidateProductName": {
         "enabled": True,
         "optional": True,
         "active": True
@@ -228,6 +347,11 @@ DEFAULT_HOUDINI_PUBLISH_SETTINGS = {
     "ValidateUnrealStaticMeshName": {
         "enabled": False,
         "optional": True,
+        "active": True
+    },
+    "ValidateVDBOutputNode": {
+        "enabled": True,
+        "optional": False,
         "active": True
     },
     "ValidateWorkfilePaths": {
@@ -247,8 +371,24 @@ DEFAULT_HOUDINI_PUBLISH_SETTINGS = {
         "optional": True,
         "active": True
     },
+    "ValidateUsdLookDisallowedTypes": {
+        "enabled": True,
+        "optional": False,
+        "active": True,
+        "disallowed_types": [
+            "UsdGeomBoundable",
+            "UsdRenderSettingsBase",
+            "UsdRenderVar",
+            "UsdGeomCamera"
+        ]
+    },
     "ValidateUSDRenderProductPaths": {
         "enabled": False,
+        "optional": True,
+        "active": True
+    },
+    "ValidateUSDRenderTiles": {
+        "enabled": True,
         "optional": True,
         "active": True
     },

@@ -1,6 +1,6 @@
 import pyblish.api
 from ayon_core.pipeline.publish import KnownPublishError
-from ayon_houdini.api import plugin
+from ayon_houdini.api import lib, plugin
 
 
 class CollectOutputSOPPath(plugin.HoudiniInstancePlugin):
@@ -16,7 +16,8 @@ class CollectOutputSOPPath(plugin.HoudiniInstancePlugin):
         "staticMesh",
         "model",
         "usdrender",
-        "usdrop"
+        "usdrop",
+        "apex"
     ]
 
     label = "Collect Output Node Path"
@@ -29,7 +30,7 @@ class CollectOutputSOPPath(plugin.HoudiniInstancePlugin):
 
         # Get sop path
         node_type = node.type().name()
-        if node_type == "geometry":
+        if node_type in {"geometry", "PRT_ROPDriver"}:
             out_node = node.parm("soppath").evalAsNode()
 
         elif node_type == "alembic":
@@ -38,10 +39,9 @@ class CollectOutputSOPPath(plugin.HoudiniInstancePlugin):
             if node.parm("use_sop_path").eval():
                 out_node = node.parm("sop_path").evalAsNode()
             else:
-                root = node.parm("root").eval()
-                objects = node.parm("objects").eval()
-                path = root + "/" + objects
-                out_node = hou.node(path)
+                # Only the camera creator disables 'Use SOP Path', so the
+                # ROP exports a camera from 'Root' and 'Objects'.
+                out_node = lib.get_camera_from_alembic_rop(node)
 
         elif node_type == "comp":
             out_node = node.parm("coppath").evalAsNode()
@@ -67,7 +67,7 @@ class CollectOutputSOPPath(plugin.HoudiniInstancePlugin):
         else:
             raise KnownPublishError(
                 f"ROP node type '{node_type}' is not supported"
-                f" for product type '{instance.data['product_type']}'"
+                f" for product base type '{instance.data['productBaseType']}'"
             )
 
         if not out_node:
