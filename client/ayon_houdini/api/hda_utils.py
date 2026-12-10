@@ -227,8 +227,11 @@ def set_node_representation_from_context(
     # TODO: Avoid 'duplicate' taking over the expression if originally
     #       it was $OS and by duplicating, e.g. the `folder` does not exist
     #       anymore since it is now `hero1` instead of `hero`
-    # TODO: Support hero versions
-    version = str(context["version"]["version"])
+    # A hero version is stored as a negative version number (hero of `v003`
+    # is `-3`). Set `hero` instead, the value the version menu uses for the
+    # hero entry, so the parm and the menu agree.
+    version_number: int = context["version"]["version"]
+    version = "hero" if version_number < 0 else str(version_number)
 
     # We only set the values if the value does not match the currently
     # evaluated result of the other parms, so that if the project name
@@ -1001,9 +1004,12 @@ def set_to_latest_version(node):
         node (hou.OpNode): The HDA node.
     """
 
-    # Get available versions, excluding the 'latest' key
+    # Get available versions, excluding the 'latest' and 'latestDone' keys.
+    # Hero versions are excluded too: a hero's negative version number must
+    # not end up in the parm.
     versions = get_available_versions(
-        node, include_latest=False, include_latest_done=False
+        node, include_latest=False, include_latest_done=False,
+        include_hero=False
         )
     if versions:
         node.parm("version").set(str(versions[0]))
