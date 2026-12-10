@@ -14,6 +14,9 @@ class ExtractActiveViewThumbnail(plugin.HoudiniExtractorPlugin,
     it will get a thumbnail of the currently active view at the time of
     publishing as a fallback.
 
+    It runs before the other extractors, as taking the snapshot right after
+    heavy extractions (e.g. HDA or ROP) can crash Houdini.
+
     """
     order = pyblish.api.ExtractorOrder - 0.25
     label = "Extract Active View Thumbnail"
@@ -33,6 +36,15 @@ class ExtractActiveViewThumbnail(plugin.HoudiniExtractorPlugin,
         thumbnail = instance.data.get("thumbnailPath")
         if thumbnail:
             # A thumbnail was already set for this instance
+            return
+
+        if instance.data.get("thumbnailSource"):
+            # The user set a thumbnail in the publisher, which is extracted
+            # later by 'ExtractThumbnailFromSource'
+            self.log.debug(
+                "Skipping active view thumbnail, the instance has"
+                " a thumbnail source."
+            )
             return
 
         view_thumbnail = self.get_view_thumbnail(instance)
