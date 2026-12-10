@@ -1,4 +1,5 @@
 import os
+import glob
 from typing import List, Tuple
 from pathlib import Path
 
@@ -6,16 +7,39 @@ import pyblish.api
 
 from ayon_core.pipeline import AYONPyblishPluginMixin, PublishError
 from ayon_houdini.api import plugin
+from ayon_houdini.api.lib import update_mode_context
 
 import hou
 from pxr import Sdf, UsdUtils
 
 
+def expand_udim_tiles(
+        layer: Sdf.Layer,
+        info: UsdUtils.DependencyInfo) -> UsdUtils.DependencyInfo:
+    """Return all UDIM tiles on disk for an asset path with `<UDIM>`.
+
+    USD itself only finds the UDIM tiles 1001-1100.
+    """
+    if "<UDIM>" not in info.assetPath:
+        return info
+
+    path = Sdf.ComputeAssetPathRelativeToLayer(layer, info.assetPath)
+    if not os.path.isabs(path):
+        return info
+
+    tiles = glob.glob(glob.escape(path).replace("<UDIM>", "[0-9]" * 4))
+    if not tiles:
+        return info
+
+    # A tile is returned as the asset path, because USD reports a returned
+    # `<UDIM>` asset path as unresolved.
+    return UsdUtils.DependencyInfo(tiles[0], tiles[1:])
+
+
 def compute_all_dependencies(
         filepath: str) -> Tuple[list[Sdf.Layer], list[str], list[str]]:
     """Compute all dependencies for the given USD file."""
-    # Only separated here for better type hints on returned values
-    return UsdUtils.ComputeAllDependencies(filepath)
+    return UsdUtils.ComputeAllDependencies(filepath, expand_udim_tiles)
 
 
 class CollectComponentBuilderLOPs(plugin.HoudiniInstancePlugin,
@@ -34,7 +58,8 @@ class CollectComponentBuilderLOPs(plugin.HoudiniInstancePlugin,
         # TODO: Do we want this? or use existing frames? Usually a Collector
         #  should not 'extract' but in this case we need the resulting USD
         #  file.
-        node.cook(force=True)  # required to clear existing errors
+        with update_mode_context(hou.updateMode.AutoUpdate):
+            node.cook(force=True)  # required to clear existing errors
         node.parm("execute").pressButton()
 
         errors = node.errors()

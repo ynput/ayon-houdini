@@ -8,6 +8,7 @@ from ayon_core.pipeline import (
 )
 
 from ayon_houdini.api import plugin
+from ayon_houdini.api.lib import update_mode_context
 
 
 def cook(node, **kwargs):
@@ -20,11 +21,12 @@ def cook(node, **kwargs):
 
 def cook_in_range(node, start, end):
     current = hou.intFrame()
-    if start <= current <= end:
-        # Allow cooking current frame since we're in frame range
-        cook(node, force=False)
-    else:
-        cook(node, force=False, frame_range=(start, start))
+    with update_mode_context(hou.updateMode.AutoUpdate):
+        if start <= current <= end:
+            # Allow cooking current frame since we're in frame range
+            cook(node, force=False)
+        else:
+            cook(node, force=False, frame_range=(start, start))
 
 
 def get_errors(node):
@@ -35,7 +37,8 @@ def get_errors(node):
 
     """
     if node.errors() and node.needsToCook():
-        cook(node)
+        with update_mode_context(hou.updateMode.AutoUpdate):
+            cook(node)
 
     return node.errors()
 
