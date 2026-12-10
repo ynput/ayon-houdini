@@ -11,6 +11,7 @@ class CollectAssetHandlesModel(BaseSettingsModel):
     specified in the task or folder data for publish instances.
     """
     use_asset_handles: bool = SettingsField(
+        False,
         title="Use asset handles")
 
 
@@ -57,9 +58,9 @@ def product_types_enum():
 
 
 class CollectFilesForCleaningUpModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    enabled: bool = SettingsField(False, title="Enabled")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
 
     families: list[str] = SettingsField(
         default_factory=list,
@@ -88,8 +89,8 @@ class CollectFramesFixDefHouModel(BaseSettingsModel):
 
 
 class ValidateWorkfilePathsModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
-    optional: bool = SettingsField(title="Optional")
+    enabled: bool = SettingsField(False, title="Enabled")
+    optional: bool = SettingsField(False, title="Optional")
     node_types: list[str] = SettingsField(
         default_factory=list,
         title="Node Types"
@@ -101,9 +102,9 @@ class ValidateWorkfilePathsModel(BaseSettingsModel):
 
 
 class BasicEnabledStatesModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    enabled: bool = SettingsField(False, title="Enabled")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
 
 
 class ValidateUsdLookDisallowedTypesModel(BasicEnabledStatesModel):
@@ -149,6 +150,15 @@ class PublishPluginsModel(BaseSettingsModel):
     CollectLocalRenderInstances: CollectLocalRenderInstancesModel = SettingsField(  # noqa: E501
         default_factory=CollectLocalRenderInstancesModel,
         title="Collect Local Render Instances"
+    )
+    CollectKarmaXPUDisableCPU: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Disable CPU (Karma XPU)",
+        description=(
+            "Set KARMA_XPU_DISABLE_EMBREE_DEVICE=1 on farm renders so "
+            "Karma XPU renders on GPU devices only. 'Active' is the "
+            "default state of the toggle in the publisher."
+        )
     )
     ValidateAbcPrimitiveToDetail: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
@@ -222,6 +232,14 @@ class PublishPluginsModel(BaseSettingsModel):
     ValidateUSDRenderProductPaths: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
         title="Validate USD Render Product Paths")
+    ValidateUSDRenderTiles: BasicEnabledStatesModel = SettingsField(
+        default_factory=BasicEnabledStatesModel,
+        title="Validate USD Render Tiles",
+        description=(
+            "Validate that a USD Render ROP rendering tiles writes EXR files"
+            " without a denoiser, and uses a split farm render when it does"
+            " not stitch the tiles itself.")
+    )
     ValidateRenderResolution: BasicEnabledStatesModel = SettingsField(
         default_factory=BasicEnabledStatesModel,
         title="Validate USD Render Resolution",
@@ -265,6 +283,11 @@ DEFAULT_HOUDINI_PUBLISH_SETTINGS = {
                 ".*([Bb]eauty).*"
             ]
         }
+    },
+    "CollectKarmaXPUDisableCPU": {
+        "enabled": True,
+        "optional": True,
+        "active": False
     },
     "ValidateAbcPrimitiveToDetail": {
         "enabled": True,
@@ -361,6 +384,11 @@ DEFAULT_HOUDINI_PUBLISH_SETTINGS = {
     },
     "ValidateUSDRenderProductPaths": {
         "enabled": False,
+        "optional": True,
+        "active": True
+    },
+    "ValidateUSDRenderTiles": {
+        "enabled": True,
         "optional": True,
         "active": True
     },
