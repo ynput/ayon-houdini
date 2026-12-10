@@ -539,6 +539,44 @@ def read(node):
     return data
 
 
+def read_parameters(node, names):
+    """Read only the requested parameters from a Houdini node.
+
+    Unlike :func:`read`, this intentionally does not iterate over all spare
+    parameters. This is useful for nodes that contain both AYON metadata and
+    arbitrary Houdini/HDA parameters whose values may not be serializable.
+    Names that do not exist on the node are skipped.
+
+    Args:
+        node (hou.Node): Houdini node.
+        names (Iterable[str]): Parameter names to read.
+
+    Returns:
+        dict: Values of the requested parameters that exist on the node.
+    """
+    data = {}
+    if not node:
+        return data
+
+    for name in names:
+        parameter = node.parm(name)
+        if parameter is None:
+            continue
+
+        value = parameter.eval()
+        # AYON stores dicts/lists/tuples in Houdini string parameters with
+        # this marker so they can be distinguished from ordinary strings.
+        if isinstance(value, str) and value.startswith(JSON_PREFIX):
+            try:
+                value = json.loads(value[len(JSON_PREFIX):])
+            except json.JSONDecodeError:
+                # Not JSON.
+                pass
+        data[name] = value
+
+    return data
+
+
 @contextmanager
 def maintained_selection():
     """Maintain selection during context
@@ -964,6 +1002,66 @@ def get_camera_from_container(container):
 
     assert len(cameras) == 1, "Camera instance must have only one camera"
     return cameras[0]
+
+
+def get_camera_from_alembic_rop(rop):
+    """Return the object an Alembic ROP exports from 'Root' and 'Objects'.
+
+    The ROP doesn't error when 'Root' and 'Objects' don't resolve to an
+    object, it writes an Alembic file without it, e.g. an empty camera
+    export. Following the same rules as the ROP lets callers check the
+    file will contain the camera before exporting.
+
+    The Alembic ROP resolves 'Objects' like this:
+
+    - 'Objects' must point to one object.
+    - The object must be below 'Root', with only object networks
+      in between.
+    - An 'Objects' path starting with `/` is used as is, and 'Root' can
+      be a non-object network, e.g. Root `/stage` with
+      `/stage/objnet/cam1`.
+    - An 'Objects' path not starting with `/` is looked up from the
+      top-most object network at or above 'Root', e.g. `/obj` for Root
+      `/obj/cameras`, and 'Root' must be an object network, e.g.
+      `/stage/objnet`, not `/stage`.
+
+    Patterns and relative parts like `..` don't resolve.
+
+    Args:
+        rop (hou.RopNode): The Alembic ROP node.
+
+    Returns:
+        Optional[hou.ObjNode]: The object the ROP exports, or None when
+            'Root' and 'Objects' don't resolve to a single object.
+    """
+    root = rop.parm("root").evalAsNode()
+    objects = rop.evalParm("objects").strip()
+    if root is None or root.path() == "/" or not objects:
+        return None
+
+    obj_category = hou.objNodeTypeCategory()
+    if objects.startswith("/"):
+        path = objects
+    elif root.childTypeCategory() != obj_category:
+        return None
+    else:
+        relative_root = root
+        while relative_root.parent().childTypeCategory() == obj_category:
+            relative_root = relative_root.parent()
+        path = f"{relative_root.path()}/{objects}"
+
+    # Patterns and multiple objects don't resolve to a node, and
+    # relative parts like `..` resolve to a different path.
+    node = hou.node(path)
+    if node is None or node.path() != path:
+        return None
+
+    parent = node.parent()
+    while parent != root:
+        if parent is None or parent.childTypeCategory() != obj_category:
+            return None
+        parent = parent.parent()
+    return node
 
 
 def get_current_context_template_data_with_entity_attrs():
@@ -1803,7 +1901,8 @@ def save_slapcomp_to_file(
             )
         raise
 
-    copnet.geometry().saveToFile(filepath)
+    with update_mode_context(hou.updateMode.AutoUpdate):
+        copnet.geometry().saveToFile(filepath)
 
     # Clean up.
     sopnet.destroy()

@@ -21,7 +21,7 @@ from ayon_core.lib import BoolDef
 from ayon_core.pipeline.staging_dir import StagingDir
 
 from .lib import (
-    imprint, read, lsattr, render_rop,
+    imprint, read_parameters, lsattr, render_rop,
     add_self_publish_button,
     expand_houdini_string,
 )
@@ -180,8 +180,46 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
     enable_staging_path_management = True
     skip_discovery = True
 
+    # Parameter names every instance node stores. Mirrors the private
+    # `__immutable_keys` and `__required_keys` of `CreatedInstance` in
+    # `ayon_core/pipeline/create/structures.py`. 'instance_id' is not
+    # stored, it comes from the node path.
+    instance_data_keys = (
+        # __immutable_keys
+        "id",
+        "productType",
+        "productBaseType",
+        "creator_identifier",
+        "creator_attributes",
+        "publish_attributes",
+        # __required_keys. 'productName' is stored as 'AYON_productName'
+        # to avoid clashing with Houdini's built-in 'productName' parameter
+        # (e.g. on the Karma ROP).
+        "folderPath",
+        "task",
+        "active",
+        "AYON_productName",
+        # Set by `CreatedInstance` but not in either list.
+        "variant",
+        # Legacy OpenPype keys, still read by `CreatedInstance`.
+        "asset",
+        "subset",
+        "family",
+    )
+    # Top-level keys a specific creator stores in addition to the above.
+    extra_instance_data_keys = ()
 
     settings_category = SETTINGS_CATEGORY
+
+    def get_instance_data_keys(self):
+        """Return the parameter names to read from the instance node.
+
+        Yields:
+            str: Parameter name.
+
+        """
+        yield from self.instance_data_keys
+        yield from self.extra_instance_data_keys
 
     def create(self, product_name, instance_data, pre_create_data):
         try:
@@ -273,7 +311,12 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
         for instance in self.collection_shared_data[
                 "houdini_cached_instances"].get(self.identifier, []):
 
-            node_data = read(instance)
+            # Read only the declared keys so that other parameters on the
+            # node (e.g. ramps) are not collected as instance data.
+            node_data = read_parameters(
+                instance,
+                self.get_instance_data_keys()
+            )
 
             # Node paths are always the full node path since that is unique
             # Because it's the node's path it's not written into attributes
@@ -312,6 +355,14 @@ class HoudiniCreator(Creator, HoudiniCreatorBase):
         values.pop("instance_node", None)
         values.pop("instance_id", None)
         values.pop("families", None)
+
+        undeclared = set(values) - set(self.get_instance_data_keys())
+        if undeclared:
+            self.log.warning(
+                f"{self.identifier} stores keys that are not read back on "
+                f"collection: {', '.join(sorted(undeclared))}. "
+                "Add them to 'extra_instance_data_keys'."
+            )
         imprint(node, values, update=update)
 
     def remove_instances(self, instances):

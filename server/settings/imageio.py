@@ -34,16 +34,19 @@ class WorkfileImageIOModel(BaseSettingsModel):
 
     enabled: bool = SettingsField(False, title="Enabled")
     default_display: str = SettingsField(
+        "",
         title="Default active displays",
         description="It behaves like the 'OCIO_ACTIVE_DISPLAYS' env var,"
                     " Colon-separated list of displays, e.g ACES:P3"
     )
     default_view: str = SettingsField(
+        "",
         title="Default active views",
         description="It behaves like the 'OCIO_ACTIVE_VIEWS' env var,"
                     " Colon-separated list of views, e.g sRGB:DCDM"
     )
     review_color_space: str = SettingsField(
+        "",
         title="Review colorspace",
         description="It exposes OCIO Colorspace parameter in opengl nodes."
                     "if left empty, Ayon will figure out the default "
