@@ -246,6 +246,9 @@ class CreateHDA(plugin.HoudiniCreator):
                     node_name=node_name
                 )
             )
+            # Houdini requires type names to start with a letter.
+            if not type_name[0].isalpha():
+                type_name = f"ayon_{type_name}"
 
             hda_node = to_hda.createDigitalAsset(
                 name=type_name,
