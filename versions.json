@@ -2,14 +2,14 @@
   {
     "version": "test-build",
     "title": "test-build",
-    "aliases": []
+    "aliases": [
+      "latest"
+    ]
   },
   {
     "version": "0.10.12",
     "title": "0.10.12",
-    "aliases": [
-      "latest"
-    ]
+    "aliases": []
   },
   {
     "version": "0.10.11",
