@@ -9,9 +9,10 @@ on:
 jobs:
   build-mk-docs:
     # FIXME: Update @develop to @main after `ops-repo-automation` release.
-    uses: ynput/ops-repo-automation/.github/workflows/deploy_mkdocs.yml@develop
+    uses: ynput/ops-repo-automation/.github/workflows/deploy_mkdocs.yml@feature/mkdocs-forgejo-remote
     with:
       repo: ${{ github.repository }}
+      docs_setup_ref: feature/mkdocs-forgejo-remote
     secrets:
       YNPUT_BOT_TOKEN: ${{ secrets.YNPUT_BOT_TOKEN }}
       CI_USER: ${{ secrets.CI_USER }}
