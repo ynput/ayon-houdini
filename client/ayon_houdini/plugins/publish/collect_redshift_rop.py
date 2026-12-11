@@ -100,12 +100,17 @@ class CollectRedshiftROPRenderProducts(plugin.HoudiniInstancePlugin):
                 )
 
                 # Set to False as soon as we have a separated aov.
-                multipartExr = False
+                # In full mode the beauty still holds all other AOVs.
+                if not full_exr_mode:
+                    multipartExr = False
 
         # Review Logic expects this key to exist and be True
         # if render is a multipart Exr.
         # As long as we have one AOV then multipartExr should be True.
         instance.data["multipartExr"] = multipartExr
+        # Lets the review logic skip the separate Cryptomatte files
+        # of a multipart Exr render.
+        instance.data["renderer"] = "redshift"
 
         for product in render_products:
             self.log.debug("Found render product: %s" % product)
