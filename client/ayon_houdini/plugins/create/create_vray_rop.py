@@ -17,6 +17,7 @@ class CreateVrayROP(plugin.RenderLegacyProductTypeCreator):
     product_type = product_base_type
     icon = "magic"
     ext = "exr"
+    extra_instance_data_keys = ("RenderElement",)
 
     # Default render target
     render_target = "farm_split"
@@ -30,6 +31,12 @@ class CreateVrayROP(plugin.RenderLegacyProductTypeCreator):
                 creator_attributes[key] = pre_create_data[key]
 
         instance_data.update({"node_type": "vray_renderer"})
+
+        # Store the setting before HoudiniCreator.create() snapshots and
+        # imprints the instance data on the node.
+        instance_data["RenderElement"] = pre_create_data.get(
+            "render_element_enabled", True
+        )
 
         instance = super(CreateVrayROP, self).create(
             product_name,
@@ -78,7 +85,6 @@ class CreateVrayROP(plugin.RenderLegacyProductTypeCreator):
             })
 
         # Enable render element
-        instance_data["RenderElement"] = pre_create_data.get("render_element_enabled")         # noqa
         if pre_create_data.get("render_element_enabled", True):
             re_rop = instance_node.parent().createNode(
                 "vray_render_channels",

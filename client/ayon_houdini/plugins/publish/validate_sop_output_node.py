@@ -8,6 +8,7 @@ from ayon_core.pipeline import (
 )
 
 from ayon_houdini.api import plugin
+from ayon_houdini.api.lib import update_mode_context
 from ayon_houdini.api.action import (
     SelectInvalidAction,
     SelectROPAction,
@@ -83,7 +84,8 @@ class ValidateSopOutputNode(plugin.HoudiniInstancePlugin,
         if output_node.needsToCook():
             cls.log.debug("Cooking node: %s" % output_node.path())
             try:
-                output_node.cook()
+                with update_mode_context(hou.updateMode.AutoUpdate):
+                    output_node.cook()
             except hou.Error as exc:
                 raise PublishValidationError(
                     f"Failed to cook node: {output_node.path()}.",
