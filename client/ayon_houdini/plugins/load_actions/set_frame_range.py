@@ -20,14 +20,6 @@ class SetFrameRangeLoaderAction(LoaderActionPlugin):
     """
     identifier = "houdini.set_frame_range"
 
-    product_base_types = {
-        "animation",
-        "camera",
-        "pointcache",
-        "vdbcache",
-        "usd",
-    }
-
     def get_action_items(
         self, selection: LoaderActionSelection
     ) -> list[LoaderActionItem]:
@@ -92,33 +84,17 @@ class SetFrameRangeLoaderAction(LoaderActionPlugin):
     def _get_versions(
         self, selection: LoaderActionSelection
     ) -> list[dict[str, Any]]:
-        """Return selected versions with a frame range and a valid product."""
+        """Return selected versions that have a frame range."""
         versions = selection.get_selected_version_entities()
         if selection.representations_selected():
             versions = selection.entities.get_representations_versions(
                 selection.selected_ids
             )
-
-        products_by_id = {
-            product["id"]: product
-            for product in selection.entities.get_versions_products(
-                {version["id"] for version in versions}
-            )
-        }
-        output = []
-        for version in versions:
-            product = products_by_id[version["productId"]]
-            product_base_type = (
-                product.get("productBaseType") or product["productType"]
-            )
-            attrib = version["attrib"]
-            if (
-                product_base_type in self.product_base_types
-                and attrib.get("frameStart") is not None
-                and attrib.get("frameEnd") is not None
-            ):
-                output.append(version)
-        return output
+        return [
+            version for version in versions
+            if version["attrib"].get("frameStart") is not None
+            and version["attrib"].get("frameEnd") is not None
+        ]
 
 
 def _get_frame_range(
