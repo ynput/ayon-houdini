@@ -1,12 +1,12 @@
 import os
-from ayon_core.addon import AYONAddon, IHostAddon
+from ayon_core.addon import AYONAddon, IHostAddon, IPluginPaths
 
 from .version import __version__
 
 HOUDINI_HOST_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
-class HoudiniAddon(AYONAddon, IHostAddon):
+class HoudiniAddon(AYONAddon, IHostAddon, IPluginPaths):
     name = "houdini"
     version = __version__
     host_name = "houdini"
@@ -38,3 +38,10 @@ class HoudiniAddon(AYONAddon, IHostAddon):
 
     def get_workfile_extensions(self):
         return [".hip", ".hiplc", ".hipnc"]
+
+    def get_loader_action_plugin_paths(self, host_name):
+        if host_name != self.host_name:
+            return []
+        return [
+            os.path.join(HOUDINI_HOST_DIR, "plugins", "load_actions")
+        ]
