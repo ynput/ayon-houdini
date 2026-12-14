@@ -6,6 +6,7 @@ import hou
 from pxr import Sdf, Usd
 import pyblish.api
 
+from ayon_core.pipeline import PublishError
 from ayon_houdini.api import plugin
 from ayon_houdini.api.lib import (
     get_lops_rop_context_options,
@@ -135,7 +136,11 @@ class CollectUsdRenderLayerAndStage(plugin.HoudiniInstancePlugin):
 
                 # Force cook. There have been some cases where the LOP node
                 # just would not return the USD stage without force cooking it.
-                lop_node.cook(force=True)
+                try:
+                    lop_node.cook(force=True)
+                except hou.OperationFailed:
+                    # The node then has no stage, which is reported below
+                    pass
 
             # Get stage and layers from the LOP node.
             stage = lop_node.stage(use_last_cook_context_options=False,
@@ -143,11 +148,17 @@ class CollectUsdRenderLayerAndStage(plugin.HoudiniInstancePlugin):
                                    apply_post_layers=False,
                                    **context_options_kwargs)
             if stage is None:
-                self.log.error(
-                    "Unable to get USD stage from LOP node: "
-                    f"{lop_node.path()}. It may have failed to cook due to "
-                    "errors in the node graph.")
-                return
+                errors = "\n".join(lop_node.errors())
+                raise PublishError(
+                    f"LOP node '{lop_node.path()}' failed to cook.",
+                    description=(
+                        "## LOP graph failed to cook\n\n"
+                        "The USD stage could not be generated from LOP node "
+                        f"`{lop_node.path()}` because the LOP graph has "
+                        "errors. Fix the errors and publish again.\n\n"
+                        f"```\n{errors}\n```"
+                    ),
+                )
 
             above_break_layers = set(
                 lop_node.layersAboveLayerBreak(

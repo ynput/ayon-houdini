@@ -11,6 +11,7 @@ class CollectAssetHandlesModel(BaseSettingsModel):
     specified in the task or folder data for publish instances.
     """
     use_asset_handles: bool = SettingsField(
+        False,
         title="Use asset handles")
 
 
@@ -57,9 +58,9 @@ def product_types_enum():
 
 
 class CollectFilesForCleaningUpModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    enabled: bool = SettingsField(False, title="Enabled")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
 
     families: list[str] = SettingsField(
         default_factory=list,
@@ -88,8 +89,8 @@ class CollectFramesFixDefHouModel(BaseSettingsModel):
 
 
 class ValidateWorkfilePathsModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
-    optional: bool = SettingsField(title="Optional")
+    enabled: bool = SettingsField(False, title="Enabled")
+    optional: bool = SettingsField(False, title="Optional")
     node_types: list[str] = SettingsField(
         default_factory=list,
         title="Node Types"
@@ -101,9 +102,9 @@ class ValidateWorkfilePathsModel(BaseSettingsModel):
 
 
 class BasicEnabledStatesModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
-    optional: bool = SettingsField(title="Optional")
-    active: bool = SettingsField(title="Active")
+    enabled: bool = SettingsField(False, title="Enabled")
+    optional: bool = SettingsField(False, title="Optional")
+    active: bool = SettingsField(False, title="Active")
 
 
 class ValidateUsdLookDisallowedTypesModel(BasicEnabledStatesModel):

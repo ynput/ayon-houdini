@@ -1,5 +1,4 @@
 from __future__ import annotations
-import os
 import hou
 import pyblish.api
 
@@ -53,7 +52,7 @@ class CollectSlapComps(plugin.HoudiniInstancePlugin):
 
         ropnode = hou.node(node_path)
 
-        slapcomp_sources =  []
+        slapcomp_sources = []
 
         comp_numbers = ropnode.evalParm("husk_slapcomp")
         for i in range(1, comp_numbers+1):
@@ -67,8 +66,12 @@ class CollectSlapComps(plugin.HoudiniInstancePlugin):
             if ropnode.evalParm(f'husk_sc_source{i}') != "file":
                 slapcomp_out = ropnode.parm(f'husk_sc_cop{i}').evalAsNode()
 
-                slapcomp_dir = os.path.dirname(instance.data["ifdFile"])
-                slapcomp_src = f"{slapcomp_dir}/{slapcomp_out.name()}.bgeo"
+                # Name the file after the node's session id, like Houdini
+                # does, so different COP nodes never share a file.
+                ifd_file = instance.data["ifdFile"]
+                slapcomp_src = (
+                    f"{ifd_file}_slapcomp_{slapcomp_out.sessionId()}.bgeo.sc"
+                )
 
                 lib.save_slapcomp_to_file(
                     slapcomp_out,
