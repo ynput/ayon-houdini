@@ -279,6 +279,39 @@ def update_mode_context(mode):
         hou.setUpdateMode(original)
 
 
+LAUNCH_UPDATE_MODE_ENV_KEY = "AYON_HOUDINI_LAUNCH_UPDATE_MODE"
+
+
+def apply_launch_update_mode():
+    """Re-apply the update mode the prelaunch hook resolved for this session.
+
+    Houdini's ``-n`` launch argument only covers the scene Houdini opens at
+    startup. Opening another workfile from the Work Files tool keeps whatever
+    mode the session is in, so heavy scenes opened mid-session would cook on
+    load. The prelaunch hook stores its resolved mode in
+    ``AYON_HOUDINI_LAUNCH_UPDATE_MODE``; this re-applies it before a load.
+
+    Does nothing when the env var is absent (feature disabled or no profile
+    matched), when running headless, or when the value is not a known
+    ``hou.updateMode`` member.
+    """
+    mode_name = os.environ.get(LAUNCH_UPDATE_MODE_ENV_KEY)
+    if not mode_name or not hou.isUIAvailable():
+        return
+
+    mode = getattr(hou.updateMode, mode_name, None)
+    if mode is None:
+        log.warning("Unknown Houdini update mode %r in %s",
+                    mode_name, LAUNCH_UPDATE_MODE_ENV_KEY)
+        return
+
+    if hou.updateModeSetting() == mode:
+        return
+
+    hou.setUpdateMode(mode)
+    log.info("Set Houdini update mode to %s for workfile open.", mode_name)
+
+
 def set_scene_fps(fps):
     hou.setFps(fps)
 
