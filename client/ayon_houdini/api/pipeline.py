@@ -263,8 +263,8 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
             yield container
 
     @contextlib.contextmanager
-    def load_operation(self):
-        with hou.undos.group("AYON load operation"):
+    def load_operation(self, operation: str):
+        with hou.undos.group(f"AYON {operation}"):
             yield
 
     def _register_callbacks(self):
