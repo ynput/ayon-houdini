@@ -293,6 +293,38 @@ def check_switch_plugin(checker, load_context, contexts):
         load_context.remove_containers([listed])
 
 
+def check_layout_namespaces(checker, load_context, contexts):
+    """Layout elements are named after their instance names."""
+    import json
+    from ayon_core.pipeline.load import get_representation_path_from_context
+
+    context = contexts[-1]
+    path = get_representation_path_from_context(context.to_legacy_dict())
+    with open(path) as stream:
+        instance_names = {
+            element["instance_name"] for element in json.load(stream)
+        }
+    result = load_context.load_representations("LayoutLoader", [context])
+    if not checker.check_result("layout: load", result):
+        return
+    node = hou.node(result.containers[0].scene_identifier)
+    names = [
+        member.name()
+        for member in node.parm("AYON_layout_members").evalAsNodes()
+    ]
+    checker.check(
+        "layout: elements named after their instance names",
+        len(names) == len(instance_names)
+        and all(
+            any(name.startswith(f"{instance}_") for instance in instance_names)
+            for name in names
+        ),
+        f"{names} for {sorted(instance_names)}",
+    )
+    load_context.reset_containers()
+    load_context.remove_containers(load_context.get_containers().values())
+
+
 def check_frame_range(checker, load_context, contexts):
     context = contexts[-1]
     attrib = context.version_entity["attrib"]
@@ -496,6 +528,9 @@ def main():
     abc = get_contexts(load_context, "/apps/maya", "pointcacheMain", "abc")
     check_undo(checker, load_context, abc)
     check_switch_plugin(checker, load_context, abc)
+    check_layout_namespaces(checker, load_context, get_contexts(
+        load_context, "/apps/maya", "layoutMain", "json"
+    ))
     check_frame_range(checker, load_context, get_contexts(
         load_context, "/apps/maya", "animationrigMain1", "abc"
     ))
