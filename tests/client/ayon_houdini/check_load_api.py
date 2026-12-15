@@ -247,6 +247,12 @@ def check_undo(checker, load_context, contexts):
     result = load_context.load_representations("AbcLoader", contexts)
     checker.check_result("undo: load 2", result)
     paths = [container.scene_identifier for container in result.containers]
+    labels = hou.undos.undoLabels()
+    checker.check(
+        "undo: step named after the operation",
+        labels[:1] == ("AYON load",),
+        f"{labels[:1]}",
+    )
     hou.undos.performUndo()
     checker.check(
         "undo: one undo removes the whole load",
