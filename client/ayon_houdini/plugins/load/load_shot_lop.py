@@ -1,27 +1,31 @@
-from ayon_core.pipeline import load
-from ayon_houdini.api.lib import find_active_network
-from ayon_houdini.api import hda_utils
+from __future__ import annotations
 
 import hou
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    RepresentationContext,
+)
+
+from ayon_houdini.api import hda_utils, plugin
+from ayon_houdini.api.lib import find_active_network
 
 
-class LOPLoadShotLoader(load.LoaderPlugin):
+class LOPLoadShotLoader(plugin.HoudiniLoadPlugin):
     """Load sublayer into Solaris using AYON Load Shot LOP"""
 
     product_base_types = {"*"}
-    product_types = product_base_types
     label = "Load Shot (LOPs)"
     representations = {"*"}
     extensions = {"usd", "usda", "usdc", "usdlc", "usdnc", "abc"}
     order = -10
-    icon = "code-fork"
-    color = "orange"
 
-    def load(self, context, name=None, namespace=None, data=None):
+    placeholder_category = "Lop"
+    placeholder_network = "/stage"
 
-        # Define node name
-        namespace = namespace if namespace else context["folder"]["name"]
-        node_name = "{}_{}".format(namespace, name) if namespace else name
+    def load(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        _, node_name = self.get_node_name(item)
 
         # Create node
         network = find_active_network(
@@ -31,35 +35,15 @@ class LOPLoadShotLoader(load.LoaderPlugin):
         node = network.createNode("ayon::load_shot", node_name=node_name)
         node.moveToGoodPosition()
 
-        hda_utils.set_node_representation_from_context(node, context)
-
-        nodes = [node]
-        self[:] = nodes
-
-        return node
-
-    def update(self, container, context):
-        node = container["node"]
-        hda_utils.set_node_representation_from_context(node, context)
-
-    def remove(self, container):
-        node = container["node"]
-        node.destroy()
-
-    def switch(self, container, context):
-        self.update(container, context)
-
-    def create_load_placeholder_node(
-        self, node_name: str, placeholder_data: dict
-    ) -> hou.Node:
-        """Define how to create a placeholder node for this loader for the
-        Workfile Template Builder system."""
-        # Create node
-        network = find_active_network(
-            category=hou.lopNodeTypeCategory(),
-            default="/stage"
+        hda_utils.set_node_representation_from_context(
+            node, context.to_legacy_dict()
         )
-        node = network.createNode("null", node_name=node_name)
-        node.moveToGoodPosition()
-        return node
+        return [self.get_hda_container_item(node, context)]
 
+    def update(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
+        node = self.get_container_node(container)
+        hda_utils.set_node_representation_from_context(
+            node, context.to_legacy_dict()
+        )

@@ -1,36 +1,34 @@
+from __future__ import annotations
+
 import hou
-
-from ayon_core.pipeline.load import LoadError
-
-from ayon_houdini.api import (
-    pipeline,
-    plugin,
-    lib
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadError,
+    LoadItem,
+    RepresentationContext,
 )
 
+from ayon_houdini.api import plugin
 
-class RedshiftProxyLoader(plugin.HoudiniLoader):
+
+class RedshiftProxyLoader(plugin.HoudiniLoadPlugin):
     """Load Redshift Proxy"""
 
     product_base_types = {"redshiftproxy"}
-    product_types = product_base_types
     label = "Load Redshift Proxy"
     representations = {"*"}
     extensions = {"rs"}
     order = -10
-    icon = "code-fork"
-    color = "orange"
 
-    def load(self, context, name=None, namespace=None, data=None):
-        # Get the root node
-        obj = hou.node("/obj")
+    placeholder_category = "Object"
+    placeholder_network = "/obj"
 
-        # Define node name
-        namespace = namespace if namespace else context["folder"]["name"]
-        node_name = "{}_{}".format(namespace, name) if namespace else name
+    def load(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        namespace, node_name = self.get_node_name(item)
 
         # Create a new geo node
-        container = obj.createNode("geo", node_name=node_name)
+        container = hou.node("/obj").createNode("geo", node_name=node_name)
 
         # Check whether the Redshift parameters exist - if not, then likely
         # redshift is not set up or initialized correctly
@@ -57,51 +55,15 @@ class RedshiftProxyLoader(plugin.HoudiniLoader):
                                          node_name=node_name)
         proxy_sop.setDisplayFlag(True)
 
-        nodes = [container, proxy_sop]
+        return [self.containerise(
+            context, node_name, namespace, [container, proxy_sop]
+        )]
 
-        self[:] = nodes
-
-        return pipeline.containerise(
-            node_name,
-            namespace,
-            nodes,
-            context,
-            self.__class__.__name__,
-            suffix="",
-        )
-
-    def update(self, container, context):
-        repre_entity = context["representation"]
-        # Update the file path
-
-        node = container["node"]
+    def update(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
+        node = self.get_container_node(container)
         node.setParms({
             "RS_objprop_proxy_file": self.format_path(context)
         })
-
-        # Update attribute
-        node.setParms({"representation": repre_entity["id"]})
-        lib.imprint(
-            node,
-            {"project_name": context["project"]["name"]},
-            update=True
-        )
-
-    def remove(self, container):
-        node = container["node"]
-        node.destroy()
-
-    def create_load_placeholder_node(
-        self, node_name: str, placeholder_data: dict
-    ) -> hou.Node:
-        """Define how to create a placeholder node for this loader for the
-        Workfile Template Builder system."""
-        # Create node
-        network = lib.find_active_network(
-            category=hou.objNodeTypeCategory(),
-            default="/obj"
-        )
-        node = network.createNode("null", node_name=node_name)
-        node.moveToGoodPosition()
-        return node
-
+        self.set_container_representation(node, context)

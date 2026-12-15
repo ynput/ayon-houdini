@@ -1,6 +1,12 @@
-import hou
+from __future__ import annotations
 
-from ayon_core.pipeline import AYON_CONTAINER_ID
+import hou
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    RepresentationContext,
+)
+
 from ayon_houdini.api import (
     pipeline,
     plugin,
@@ -28,7 +34,7 @@ def get_image_ayon_container():
     return image_container
 
 
-class ImageCopernicusLoader(plugin.HoudiniLoader):
+class ImageCopernicusLoader(plugin.HoudiniLoadPlugin):
     """Load images into Copernicus network.
 
     We prefer to create the node inside the 'active' Copernicus network
@@ -44,26 +50,23 @@ class ImageCopernicusLoader(plugin.HoudiniLoader):
         "image",
         "online",
     }
-    product_types = product_base_types
     label = "Load Image (Copernicus)"
     representations = {"*"}
     order = -10
 
-    icon = "code-fork"
-    color = "orange"
+    placeholder_category = "Cop"
+    placeholder_network = "/img/copnet1"
 
-    @classmethod
-    def apply_settings(cls, project_settings):
+    def apply_settings(self, project_settings):
         # Copernicus was introduced in Houdini 20.5.
         if hou.applicationVersion() < (20, 5, 0):
-            cls.enabled = False
-            return None
-        return super().apply_settings(project_settings)
+            self.enabled = False
+            return
+        super().apply_settings(project_settings)
 
-    def load(self, context, name=None, namespace=None, data=None):
-        # Define node name
-        namespace = namespace if namespace else context["folder"]["name"]
-        node_name = "{}_{}".format(namespace, name) if namespace else name
+    def load(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        namespace, node_name = self.get_node_name(item)
 
         # Create node in the active COP network
         network = lib.find_active_network(
@@ -84,40 +87,19 @@ class ImageCopernicusLoader(plugin.HoudiniLoader):
             "aov1": "C",
         })
 
-        # Imprint it manually
-        data = {
-            "schema": "ayon:container-3.0",
-            "id": AYON_CONTAINER_ID,
-            "name": node_name,
-            "namespace": namespace,
-            "loader": str(self.__class__.__name__),
-            "representation": context["representation"]["id"],
-            "project_name": context["project"]["name"],
-        }
+        return [self.imprint_container(
+            node, context, node_name, namespace, folder="AYON"
+        )]
 
-        lib.imprint(node, data, folder="AYON")
+    def update(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
+        node = self.get_container_node(container)
+        node.setParms({"filename": self.format_path(context)})
+        self.set_container_representation(node, context)
 
-        return node
-
-    def update(self, container, context):
-        repre_entity = context["representation"]
-        node = container["node"]
-
-        # Update the file path
-        parms = {
-            "filename": self.format_path(context),
-            "representation": repre_entity["id"]
-        }
-        lib.imprint(
-            node,
-            {"project_name": context["project"]["name"]},
-            update=True
-        )
-        # Update attributes
-        node.setParms(parms)
-
-    def remove(self, container):
-        node = container["node"]
+    def remove(self, container: ContainerItem) -> None:
+        node = self.get_container_node(container)
 
         # Let's clean up the IMAGES COP2 network
         # if it ends up being empty and we deleted
@@ -130,21 +112,3 @@ class ImageCopernicusLoader(plugin.HoudiniLoader):
         if (parent.path() == f"{pipeline.AYON_CONTAINERS}/{COPNET_NAME}"
                 and not parent.children()):
             parent.destroy()
-
-    def switch(self, container, representation):
-        self.update(container, representation)
-
-    def create_load_placeholder_node(
-        self, node_name: str, placeholder_data: dict
-    ) -> hou.Node:
-        """Define how to create a placeholder node for this loader for the
-        Workfile Template Builder system."""
-        # Create node
-        network = lib.find_active_network(
-            category=hou.copNodeTypeCategory(),
-            default="/img/copnet1"
-        )
-        node = network.createNode("null", node_name=node_name)
-        node.moveToGoodPosition()
-        return node
-
