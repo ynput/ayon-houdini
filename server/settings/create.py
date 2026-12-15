@@ -16,7 +16,7 @@ class ProductTypeItemModel(BaseSettingsModel):
 
 # Creator Plugins
 class CreatorModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
+    enabled: bool = SettingsField(False, title="Enabled")
     default_variants: list[str] = SettingsField(
         title="Default Products",
         default_factory=list,
@@ -37,7 +37,7 @@ def review_node_types_enum():
     ]
 
 class CreateReviewModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
+    enabled: bool = SettingsField(False, title="Enabled")
     default_variants: list[str] = SettingsField(
         title="Default Product Variants",
         default_factory=list,
@@ -50,12 +50,13 @@ class CreateReviewModel(BaseSettingsModel):
         )
     )
     node_type: str = SettingsField(
+        "",
         title="Default Node Type",
         enum_resolver=review_node_types_enum,
     )
 
 class CreateArnoldAssModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
+    enabled: bool = SettingsField(False, title="Enabled")
     default_variants: list[str] = SettingsField(
         title="Default Product Variants",
         default_factory=list,
@@ -67,7 +68,7 @@ class CreateArnoldAssModel(BaseSettingsModel):
             "Optional list of product types taht this plugin can create."
         )
     )
-    ext: str = SettingsField(title="Extension")
+    ext: str = SettingsField("", title="Extension")
     show_in_viewport_menu: bool = SettingsField(
         title="Show in Viewport Menu",
         default=False,
@@ -80,7 +81,7 @@ class CreateArnoldAssModel(BaseSettingsModel):
     )
 
 class CreateStaticMeshModel(BaseSettingsModel):
-    enabled: bool = SettingsField(title="Enabled")
+    enabled: bool = SettingsField(False, title="Enabled")
     default_variants: list[str] = SettingsField(
         default_factory=list,
         title="Default Product Variants",
@@ -155,9 +156,10 @@ class ROPOutputDirModel(BaseSettingsModel):
     **ayon+settings://core/tools/publish/custom_staging_dir_profiles**.
     """
 
-    enabled: bool = SettingsField(title="Enabled")
+    enabled: bool = SettingsField(False, title="Enabled")
 
     expand_vars: bool = SettingsField(
+        False,
         title="Expand Houdini Variables",
         description="When enabled, Houdini variables (e.g., `$HIP`) "
                     "will be expanded, but Houdini expressions "
@@ -166,6 +168,7 @@ class ROPOutputDirModel(BaseSettingsModel):
     )
 
     default_output_dir: str = SettingsField(
+        "",
         title="Default Output Directory",
         description="This is the initial output directory for newly created "
                     "AYON ROPs. It serves as a starting point when a new ROP "
