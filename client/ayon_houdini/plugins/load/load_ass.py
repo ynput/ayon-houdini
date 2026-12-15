@@ -33,7 +33,7 @@ class AssLoader(plugin.HoudiniLoadPlugin):
         procedural.setParms({"ar_filename": self.format_path(context)})
 
         return [self.containerise(
-            context, node_name, namespace, [procedural]
+            item, node_name, namespace, [procedural]
         )]
 
     def update(

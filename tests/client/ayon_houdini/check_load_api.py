@@ -266,22 +266,46 @@ def check_undo(checker, load_context, contexts):
     checker.check_result("undo: remove", result)
 
 
+def switch_to_plugin(load_context, identifier, old, context):
+    """Switch a container, with the old node's position on its removal.
+
+    The loader of the new node may move nearby nodes out of its way, also
+        the old node, so the new node takes the place the old node has
+        when it is removed.
+    """
+    plugin = load_context.get_plugin(old.load_plugin_identifier)
+    positions = []
+
+    def remove(container):
+        positions.append(hou.node(container.scene_identifier).position())
+        type(plugin).remove(plugin, container)
+
+    plugin.remove = remove
+    try:
+        result = load_context.switch_containers(identifier, [(old, context)])
+    finally:
+        del plugin.remove
+    return result, positions[0] if positions else None
+
+
 def check_switch_plugin(checker, load_context, contexts):
     """Switch a container to another load plugin."""
     result = load_context.load_representations("AbcLoader", contexts[:1])
     if not checker.check_result("switch plugin: load", result):
         return
     old = result.containers[0]
-    result = load_context.switch_containers(
-        "AbcArchiveLoader", [(old, contexts[-1])]
+    result, position = switch_to_plugin(
+        load_context, "AbcArchiveLoader", old, contexts[-1]
     )
     checker.check_result("switch plugin: AbcLoader > AbcArchiveLoader", result)
     new = result.containers[0] if result.containers else None
+    new_node = None if new is None else hou.node(new.scene_identifier)
     checker.check(
-        "switch plugin: old removed, new loaded",
+        "switch plugin: old removed, new loaded in its place",
         hou.node(old.scene_identifier) is None
-        and new is not None
-        and hou.node(new.scene_identifier).type().name() == "alembicarchive",
+        and new_node is not None
+        and new_node.type().name() == "alembicarchive"
+        and new_node.position() == position,
     )
     if new is not None:
         listed = get_listed(load_context, new)
@@ -291,6 +315,45 @@ def check_switch_plugin(checker, load_context, contexts):
             and listed.load_plugin_identifier == "AbcArchiveLoader",
         )
         load_context.remove_containers([listed])
+
+
+def check_switch_connections(checker, load_context, contexts):
+    """A switch to another plugin keeps the node's connections."""
+    result = load_context.load_representations(
+        "USDReferenceLoader", contexts[:1]
+    )
+    if not checker.check_result("switch connections: load", result):
+        return
+    old = result.containers[0]
+    old_node = hou.node(old.scene_identifier)
+    network = old_node.parent()
+    upstream = network.createNode("null", "upstream")
+    downstream = network.createNode("null", "downstream")
+    old_node.setInput(0, upstream)
+    downstream.setInput(0, old_node)
+
+    result, position = switch_to_plugin(
+        load_context, "USDSublayerLoader", old, contexts[-1]
+    )
+    checker.check_result(
+        "switch connections: USDReferenceLoader > USDSublayerLoader", result
+    )
+    new_node = None
+    if result.containers:
+        new_node = hou.node(result.containers[0].scene_identifier)
+    checker.check(
+        "switch connections: new node takes position and connections",
+        hou.node(old.scene_identifier) is None
+        and new_node is not None
+        and new_node.type().name() == "sublayer"
+        and new_node.position() == position
+        and new_node.inputs()[:1] == (upstream,)
+        and downstream.inputs() == (new_node,),
+        f"{new_node} inputs {new_node and new_node.inputs()},"
+        f" downstream inputs {downstream.inputs()}",
+    )
+    load_context.reset_containers()
+    load_context.remove_containers(load_context.get_containers().values())
 
 
 def check_layout_namespaces(checker, load_context, contexts):
@@ -528,6 +591,9 @@ def main():
     abc = get_contexts(load_context, "/apps/maya", "pointcacheMain", "abc")
     check_undo(checker, load_context, abc)
     check_switch_plugin(checker, load_context, abc)
+    check_switch_connections(checker, load_context, get_contexts(
+        load_context, "/apps/maya", "usdMain", "usd"
+    ))
     check_layout_namespaces(checker, load_context, get_contexts(
         load_context, "/apps/maya", "layoutMain", "json"
     ))

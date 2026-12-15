@@ -48,7 +48,7 @@ class AbcLoader(plugin.HoudiniLoadPlugin):
         container.layoutChildren()
 
         return [self.containerise(
-            context, node_name, namespace, [container, alembic]
+            item, node_name, namespace, [container, alembic]
         )]
 
     def update(

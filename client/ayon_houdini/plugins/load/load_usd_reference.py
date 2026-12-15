@@ -44,7 +44,7 @@ class USDReferenceLoader(plugin.HoudiniLoadPlugin):
 
         # todo: add folder="AYON"
         return [self.imprint_container(
-            container, context, node_name, namespace
+            container, item, node_name, namespace
         )]
 
     def update(

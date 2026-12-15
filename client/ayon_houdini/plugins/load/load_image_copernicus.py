@@ -88,7 +88,7 @@ class ImageCopernicusLoader(plugin.HoudiniLoadPlugin):
         })
 
         return [self.imprint_container(
-            node, context, node_name, namespace, folder="AYON"
+            node, item, node_name, namespace, folder="AYON"
         )]
 
     def update(

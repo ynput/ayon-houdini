@@ -67,7 +67,7 @@ class ImageLoader(plugin.HoudiniLoadPlugin):
         node.setParms(parms)
 
         # todo: add folder="AYON"
-        return [self.imprint_container(node, context, node_name, namespace)]
+        return [self.imprint_container(node, item, node_name, namespace)]
 
     def update(
         self, container: ContainerItem, context: RepresentationContext

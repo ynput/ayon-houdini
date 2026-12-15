@@ -56,7 +56,7 @@ class RedshiftProxyLoader(plugin.HoudiniLoadPlugin):
         proxy_sop.setDisplayFlag(True)
 
         return [self.containerise(
-            context, node_name, namespace, [container, proxy_sop]
+            item, node_name, namespace, [container, proxy_sop]
         )]
 
     def update(

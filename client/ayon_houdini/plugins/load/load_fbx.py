@@ -41,7 +41,7 @@ class FbxLoader(plugin.HoudiniLoadPlugin):
         )
 
         # Moves the created nodes to the AYON_CONTAINERS subnetwork
-        return [self.containerise(context, node_name, namespace, nodes)]
+        return [self.containerise(item, node_name, namespace, nodes)]
 
     def update(
         self, container: ContainerItem, context: RepresentationContext

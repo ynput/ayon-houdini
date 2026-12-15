@@ -165,7 +165,7 @@ return aperture
             camera, entity=self._get_resolution_entity(context)
         )
 
-        return [self.containerise(context, node_name, namespace, [node])]
+        return [self.containerise(item, node_name, namespace, [node])]
 
     def update(
         self, container: ContainerItem, context: RepresentationContext

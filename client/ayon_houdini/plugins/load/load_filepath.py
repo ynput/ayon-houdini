@@ -45,7 +45,7 @@ class FilePathLoader(plugin.HoudiniLoadPlugin):
         hda_utils.set_node_representation_from_context(
             node, context.to_legacy_dict()
         )
-        return [self.get_hda_container_item(node, context)]
+        return [self.get_hda_container_item(node, item)]
 
     def update(
         self, container: ContainerItem, context: RepresentationContext

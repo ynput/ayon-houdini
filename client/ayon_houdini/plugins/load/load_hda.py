@@ -51,7 +51,7 @@ class HdaLoader(plugin.HoudiniLoadPlugin):
         hda_node.moveToGoodPosition()
 
         return [self.imprint_container(
-            hda_node, context, node_name, namespace
+            hda_node, item, node_name, namespace
         )]
 
     def update(

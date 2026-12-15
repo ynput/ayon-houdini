@@ -325,7 +325,7 @@ class LayoutLoader(plugin.HoudiniLoadPlugin):
         )
 
         container = self.containerise(
-            context, node_name, namespace, [subset_node]
+            item, node_name, namespace, [subset_node]
         )
         self._set_members(
             self.get_container_node(container), container_members

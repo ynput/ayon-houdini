@@ -47,7 +47,7 @@ class AbcArchiveLoader(plugin.HoudiniLoadPlugin):
         node.parm("buildHierarchy").pressButton()
         node.moveToGoodPosition()
 
-        return [self.containerise(context, node_name, namespace, [node])]
+        return [self.containerise(item, node_name, namespace, [node])]
 
     def update(
         self, container: ContainerItem, context: RepresentationContext

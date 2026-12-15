@@ -48,7 +48,7 @@ class BgeoLoader(plugin.HoudiniLoadPlugin):
         file_node.setDisplayFlag(True)
 
         return [self.containerise(
-            context, node_name, namespace, [container, file_node]
+            item, node_name, namespace, [container, file_node]
         )]
 
     def update(

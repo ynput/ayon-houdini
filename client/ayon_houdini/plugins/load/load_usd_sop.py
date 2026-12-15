@@ -41,7 +41,7 @@ class SopUsdImportLoader(plugin.HoudiniLoadPlugin):
         usdimport.setParms({"filepath1": file_path})
 
         return [self.containerise(
-            context, node_name, namespace, [container, usdimport]
+            item, node_name, namespace, [container, usdimport]
         )]
 
     def update(
