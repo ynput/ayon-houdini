@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Pipeline tools for AYON Houdini integration."""
+import contextlib
 import os
 import json
 import logging
@@ -21,13 +22,15 @@ import pyblish.api
 
 from ayon_core.pipeline import (
     register_creator_plugin_path,
-    register_loader_plugin_path,
     register_inventory_action_path,
     register_workfile_build_plugin_path,
     AVALON_CONTAINER_ID,
     AYON_CONTAINER_ID,
 )
-from ayon_core.pipeline.load import any_outdated_containers
+from ayon_core.pipeline.load import (
+    any_outdated_containers,
+    register_load_plugin_path,
+)
 from ayon_houdini import HOUDINI_HOST_DIR
 from ayon_houdini.api import lib, shelves, creator_node_shelves
 
@@ -141,7 +144,7 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
         pyblish.api.register_host("hpython")
 
         pyblish.api.register_plugin_path(PUBLISH_PATH)
-        register_loader_plugin_path(LOAD_PATH)
+        register_load_plugin_path(LOAD_PATH)
         register_creator_plugin_path(CREATE_PATH)
         register_inventory_action_path(INVENTORY_PATH)
         register_workfile_build_plugin_path(WORKFILE_BUILD_PATH)
@@ -253,7 +256,16 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
         return current_filepath
 
     def get_containers(self):
-        return ls()
+        # Records hold no 'node', a 'ContainerItem' deep copies them and
+        #   'hou.Node' can't be copied. Use 'objectName' to get the node.
+        for container in ls():
+            container.pop("node", None)
+            yield container
+
+    @contextlib.contextmanager
+    def load_operation(self):
+        with hou.undos.group("AYON load operation"):
+            yield
 
     def _register_callbacks(self):
         for event in self._op_events.copy().values():

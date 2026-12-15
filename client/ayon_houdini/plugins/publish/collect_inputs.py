@@ -1,12 +1,13 @@
 from collections import deque
 
+import hou
 import pyblish.api
 from ayon_core.pipeline import registered_host
 from ayon_houdini.api import plugin
 
 
 def get_container_members(container):
-    node = container["node"]
+    node = hou.node(container["objectName"])
     # Usually the loaded containers don't have any complex references
     # and the contained children should be all we need. So we disregard
     # checking for .references() on the nodes.
