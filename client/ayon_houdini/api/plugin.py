@@ -871,6 +871,7 @@ class HoudiniLoadPlugin(LoadPlugin):
         """
         record = dict(data)
         record["objectName"] = node.path()
+        record["node"] = node
         return self.load_context.container_from_host_record(record)
 
 

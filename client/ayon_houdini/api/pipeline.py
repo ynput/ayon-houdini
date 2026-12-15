@@ -256,11 +256,7 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
         return current_filepath
 
     def get_containers(self):
-        # Records hold no 'node', a 'ContainerItem' deep copies them and
-        #   'hou.Node' can't be copied. Use 'objectName' to get the node.
-        for container in ls():
-            container.pop("node", None)
-            yield container
+        return ls()
 
     @contextlib.contextmanager
     def load_operation(self, operation: str):

@@ -398,7 +398,11 @@ def check_host_records(checker, host, load_context, contexts):
         record for record in host.get_containers()
         if record["objectName"] == node.path()
     )
-    checker.check("records: no 'node' in records", "node" not in record)
+    checker.check("records: records hold the node", record["node"] == node)
+    checker.check(
+        "records: loaded container holds the node",
+        result.containers[0]["node"] == node,
+    )
 
     collect_inputs = import_plugin_module("publish", "collect_inputs.py")
     camera = get_camera_from_container(node)
