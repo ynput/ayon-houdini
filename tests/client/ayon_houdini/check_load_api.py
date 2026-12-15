@@ -3,7 +3,8 @@
 For each load plugin: load, list, update to another version, switch and
 remove a published representation, like the loader tool and scene inventory
 do. Also checks that one load operation is one undo step, switching to
-another load plugin and the workfile template builder placeholder hooks.
+another load plugin, the workfile template builder placeholder hooks and
+the add-on's users of the host's container records.
 
 Representations are looked up by folder path, product and representation
 name in the project, cases without published data are skipped. Nothing is
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import importlib.util
 import os
 import sys
 import traceback
@@ -370,6 +372,57 @@ def check_placeholder(checker, host, contexts):
     )
 
 
+def import_plugin_module(*parts):
+    path = os.path.join(REPO_ROOT, "client", "ayon_houdini", "plugins", *parts)
+    spec = importlib.util.spec_from_file_location(
+        os.path.splitext(parts[-1])[0], path
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_host_records(checker, host, load_context, contexts):
+    """Users of the host's container records find the node by path."""
+    from ayon_houdini.api.lib import (
+        get_camera_from_container,
+        get_current_task_entity,
+        get_resolution_from_entity,
+    )
+
+    result = load_context.load_representations("CameraLoader", contexts[:1])
+    if not checker.check_result("records: load camera", result):
+        return
+    node = hou.node(result.containers[0].scene_identifier)
+    record = next(
+        record for record in host.get_containers()
+        if record["objectName"] == node.path()
+    )
+    checker.check("records: no 'node' in records", "node" not in record)
+
+    collect_inputs = import_plugin_module("publish", "collect_inputs.py")
+    camera = get_camera_from_container(node)
+    members = collect_inputs.get_container_members(record)
+    checker.check(
+        "records: collect inputs finds the container members",
+        node in members and camera in members,
+    )
+
+    resolution = get_resolution_from_entity(get_current_task_entity())
+    if resolution:
+        camera.parm("resx").set(1)
+        action = import_plugin_module(
+            "inventory", "set_camera_resolution.py"
+        ).SetCameraResolution()
+        action.process([record])
+        checker.check(
+            "records: set camera resolution",
+            camera.evalParm("resx") == resolution[0],
+            f"resx {camera.evalParm('resx')}, expected {resolution[0]}",
+        )
+    load_context.remove_containers(result.containers)
+
+
 def main():
     args = parse_args()
     host = setup(args)
@@ -441,6 +494,10 @@ def main():
     check_switch_plugin(checker, load_context, abc)
     check_frame_range(checker, load_context, get_contexts(
         load_context, "/apps/maya", "animationrigMain1", "abc"
+    ))
+    hou.hipFile.clear(suppress_save_prompt=True)
+    check_host_records(checker, host, load_context, get_contexts(
+        load_context, "/apps/blender", "cameraMain", "abc"
     ))
     hou.hipFile.clear(suppress_save_prompt=True)
     check_placeholder(checker, host, get_contexts(
