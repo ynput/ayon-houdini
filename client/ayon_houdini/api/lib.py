@@ -279,6 +279,39 @@ def update_mode_context(mode):
         hou.setUpdateMode(original)
 
 
+LAUNCH_UPDATE_MODE_ENV_KEY = "AYON_HOUDINI_LAUNCH_UPDATE_MODE"
+
+
+def apply_launch_update_mode():
+    """Re-apply the update mode the prelaunch hook resolved for this session.
+
+    Houdini's ``-n`` launch argument only covers the scene Houdini opens at
+    startup. Opening another workfile from the Work Files tool keeps whatever
+    mode the session is in, so heavy scenes opened mid-session would cook on
+    load. The prelaunch hook stores its resolved mode in
+    ``AYON_HOUDINI_LAUNCH_UPDATE_MODE``; this re-applies it before a load.
+
+    Does nothing when the env var is absent (feature disabled or no profile
+    matched), when running headless, or when the value is not a known
+    ``hou.updateMode`` member.
+    """
+    mode_name = os.environ.get(LAUNCH_UPDATE_MODE_ENV_KEY)
+    if not mode_name or not hou.isUIAvailable():
+        return
+
+    mode = getattr(hou.updateMode, mode_name, None)
+    if mode is None:
+        log.warning("Unknown Houdini update mode %r in %s",
+                    mode_name, LAUNCH_UPDATE_MODE_ENV_KEY)
+        return
+
+    if hou.updateModeSetting() == mode:
+        return
+
+    hou.setUpdateMode(mode)
+    log.info("Set Houdini update mode to %s for workfile open.", mode_name)
+
+
 def set_scene_fps(fps):
     hou.setFps(fps)
 
@@ -535,6 +568,44 @@ def read(node):
                 # not a json
                 pass
         data[parameter.name()] = value
+
+    return data
+
+
+def read_parameters(node, names):
+    """Read only the requested parameters from a Houdini node.
+
+    Unlike :func:`read`, this intentionally does not iterate over all spare
+    parameters. This is useful for nodes that contain both AYON metadata and
+    arbitrary Houdini/HDA parameters whose values may not be serializable.
+    Names that do not exist on the node are skipped.
+
+    Args:
+        node (hou.Node): Houdini node.
+        names (Iterable[str]): Parameter names to read.
+
+    Returns:
+        dict: Values of the requested parameters that exist on the node.
+    """
+    data = {}
+    if not node:
+        return data
+
+    for name in names:
+        parameter = node.parm(name)
+        if parameter is None:
+            continue
+
+        value = parameter.eval()
+        # AYON stores dicts/lists/tuples in Houdini string parameters with
+        # this marker so they can be distinguished from ordinary strings.
+        if isinstance(value, str) and value.startswith(JSON_PREFIX):
+            try:
+                value = json.loads(value[len(JSON_PREFIX):])
+            except json.JSONDecodeError:
+                # Not JSON.
+                pass
+        data[name] = value
 
     return data
 
@@ -1863,7 +1934,8 @@ def save_slapcomp_to_file(
             )
         raise
 
-    copnet.geometry().saveToFile(filepath)
+    with update_mode_context(hou.updateMode.AutoUpdate):
+        copnet.geometry().saveToFile(filepath)
 
     # Clean up.
     sopnet.destroy()

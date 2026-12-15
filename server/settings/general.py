@@ -15,7 +15,7 @@ class UpdateHoudiniVarcontextModel(BaseSettingsModel):
     it will be ensured the folder exists.
     """
 
-    enabled: bool = SettingsField(title="Enabled")
+    enabled: bool = SettingsField(False, title="Enabled")
     # TODO this was dynamic dictionary '{var: path}'
     houdini_vars: list[HoudiniVarModel] = SettingsField(
         default_factory=list,

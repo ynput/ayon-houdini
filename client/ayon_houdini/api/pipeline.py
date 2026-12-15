@@ -222,6 +222,11 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
         # Force forwards slashes to avoid segfault
         filepath = filepath.replace("\\", "/")
 
+        # Houdini's '-n' launch argument only covers the scene opened at
+        # startup, so re-apply the launch update mode before loading another
+        # workfile. Set before the load so the scene never cooks on open.
+        lib.apply_launch_update_mode()
+
         try:
             hou.hipFile.load(filepath,
                              suppress_save_prompt=True,

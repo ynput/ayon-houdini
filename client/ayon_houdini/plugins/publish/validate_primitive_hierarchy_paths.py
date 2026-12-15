@@ -2,6 +2,7 @@
 import hou
 
 from ayon_houdini.api import plugin
+from ayon_houdini.api.lib import update_mode_context
 from ayon_core.pipeline import (
     PublishValidationError,
     OptionalPyblishPluginMixin
@@ -87,7 +88,8 @@ class ValidatePrimitiveHierarchyPaths(plugin.HoudiniInstancePlugin,
 
         # Check if the primitive attribute exists
         frame = instance.data.get("frameStart", 0)
-        geo = output_node.geometryAtFrame(frame)
+        with update_mode_context(hou.updateMode.AutoUpdate):
+            geo = output_node.geometryAtFrame(frame)
 
         # If there are no primitives on the current frame then we can't
         # check whether the path names are correct. So we'll just issue a
