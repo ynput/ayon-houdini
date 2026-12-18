@@ -117,7 +117,15 @@ class ValidateReviewColorspace(plugin.HoudiniInstancePlugin,
         # OR Should be the current/default value specified in the hip file?
         elif colorcorrect == "ocioview":
             # For flipbook nodes only.
-            pass
+            display = rop_node.evalParm("ociodisplay")
+            view = rop_node.evalParm("ocioview")
+            if view not in hou.Color.ocio_views(display):
+                raise PublishValidationError(
+                    f"Invalid OCIO display and view: '{display}' / '{view}'"
+                    " does not exist in the current OCIO config.\n"
+                    "Check 'OCIO Display' and 'OCIO View' parameters on "
+                    f"'{rop_node.path()}' ROP."
+                )
 
     @classmethod
     def repair(cls, instance):
