@@ -57,7 +57,6 @@ class ValidateComponentBuilderLocalize(plugin.HoudiniInstancePlugin):
             Non-USD Files** turned on, so textures are copied into the
             component folder and published with it.
 
-            Use the repair action to turn it on, then reset the publisher
-            so the component is exported again.
+            Use the repair action to turn it on, then publish again.
             """
         )
