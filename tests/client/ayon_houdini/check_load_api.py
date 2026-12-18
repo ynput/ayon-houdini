@@ -240,36 +240,92 @@ def check_case(checker, load_context, identifier, contexts):
 
 
 def check_undo(checker, load_context, contexts):
-    """Loading a selection is one undo step."""
+    """Each operation on a selection is one undo step."""
     if not hou.undos.areEnabled():
         checker.check("undo: undos enabled", False)
         return
-    result = load_context.load_representations("AbcLoader", contexts)
-    checker.check_result("undo: load 2", result)
+    old_context, new_context = contexts[0], contexts[-1]
+    hou.hipFile.clear(suppress_save_prompt=True)
+
+    def get_plugin_ids():
+        load_context.reset_containers()
+        return sorted(
+            container.load_plugin_identifier
+            for container in load_context.get_containers().values()
+        )
+
+    def get_containers(paths):
+        load_context.reset_containers()
+        containers = load_context.get_containers()
+        return [containers.get(path) for path in paths]
+
+    def get_repre_ids(paths):
+        return [
+            None if container is None else container.representation_id
+            for container in get_containers(paths)
+        ]
+
+    def check_undo_redo(operation, undone, redone):
+        labels = hou.undos.undoLabels()
+        checker.check(
+            f"undo: {operation} is one step 'AYON {operation}'",
+            labels[:1] == (f"AYON {operation}",),
+            f"{labels[:2]}",
+        )
+        hou.undos.performUndo()
+        checker.check(
+            f"undo: one undo reverts the whole {operation}", undone()
+        )
+        hou.undos.performRedo()
+        checker.check(f"undo: redo restores the whole {operation}", redone())
+
+    def all_exist(paths):
+        return all(hou.node(path) is not None for path in paths)
+
+    def none_exist(paths):
+        return all(hou.node(path) is None for path in paths)
+
+    result = load_context.load_representations(
+        "AbcLoader", [old_context, old_context]
+    )
+    if not checker.check_result("undo: load 2", result):
+        return
     paths = [container.scene_identifier for container in result.containers]
-    labels = hou.undos.undoLabels()
-    checker.check(
-        "undo: step named after the operation",
-        labels[:1] == ("AYON load",),
-        f"{labels[:1]}",
+    check_undo_redo(
+        "load", lambda: none_exist(paths), lambda: all_exist(paths)
     )
-    hou.undos.performUndo()
-    checker.check(
-        "undo: one undo removes the whole load",
-        all(hou.node(path) is None for path in paths),
+
+    result = load_context.update_containers(
+        get_containers(paths), new_context.version_entity["version"]
     )
-    hou.undos.performRedo()
-    checker.check(
-        "undo: redo restores the whole load",
-        all(hou.node(path) is not None for path in paths),
+    checker.check_result("undo: update 2", result)
+    check_undo_redo(
+        "update",
+        lambda: get_repre_ids(paths) == [old_context.representation_id] * 2,
+        lambda: get_repre_ids(paths) == [new_context.representation_id] * 2,
     )
-    load_context.reset_containers()
-    result = load_context.remove_containers([
-        container
-        for container in load_context.get_containers().values()
-        if container.scene_identifier in paths
-    ])
-    checker.check_result("undo: remove", result)
+
+    result = load_context.switch_containers(
+        "AbcArchiveLoader",
+        [(container, old_context) for container in get_containers(paths)],
+    )
+    checker.check_result("undo: switch 2 to AbcArchiveLoader", result)
+    new_paths = [
+        container.scene_identifier for container in result.containers
+    ]
+    # Check by load plugin, a new node can get the path of an old node
+    # removed before it
+    check_undo_redo(
+        "switch",
+        lambda: get_plugin_ids() == ["AbcLoader"] * 2,
+        lambda: get_plugin_ids() == ["AbcArchiveLoader"] * 2,
+    )
+
+    result = load_context.remove_containers(get_containers(new_paths))
+    checker.check_result("undo: remove 2", result)
+    check_undo_redo(
+        "remove", lambda: all_exist(new_paths), lambda: none_exist(new_paths)
+    )
 
 
 def switch_to_plugin(load_context, identifier, old, context):

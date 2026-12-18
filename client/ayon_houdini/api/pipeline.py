@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """Pipeline tools for AYON Houdini integration."""
-import contextlib
 import os
 import json
 import logging
@@ -257,11 +256,6 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
 
     def get_containers(self):
         return ls()
-
-    @contextlib.contextmanager
-    def load_operation(self, operation: str):
-        with hou.undos.group(f"AYON {operation}"):
-            yield
 
     def _register_callbacks(self):
         for event in self._op_events.copy().values():

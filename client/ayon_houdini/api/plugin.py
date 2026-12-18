@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import contextlib
 import os
 import re
 from typing import Any, Dict, Optional
@@ -683,7 +684,7 @@ class HoudiniLoadPlugin(LoadPlugin):
     A container is a node with the container parameters, its path is the
         scene identifier of the container. The scene's containers are
         listed once for all plugins, see 'collect_containers'. Each
-        operation is one undo group, see 'HoudiniHost.load_operation'.
+        operation is one undo group, see 'operation_scope'.
 
     Attributes:
         placeholder_category (str | None): Name of the node type category to
@@ -715,6 +716,11 @@ class HoudiniLoadPlugin(LoadPlugin):
             self.container_from_record(record)
             for record in records_by_loader.get(self.identifier, [])
         ]
+
+    @contextlib.contextmanager
+    def operation_scope(self, operation: str):
+        with hou.undos.group(f"AYON {operation}"):
+            yield
 
     def container_from_record(self, record: dict[str, Any]) -> ContainerItem:
         """Container of a node, as 'pipeline.parse_container' reads it.
