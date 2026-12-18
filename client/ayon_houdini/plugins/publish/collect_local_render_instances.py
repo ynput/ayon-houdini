@@ -122,7 +122,13 @@ class CollectLocalRenderInstances(plugin.HoudiniInstancePlugin,
             ext = aov_filepaths[0].split(".")[-1]
 
             # Decide if instance is reviewable
-            if instance.data.get("multipartExr", False):
+            multipart = instance.data.get("multipartExr", False)
+            if multipart and instance.data.get("renderer") == "redshift":
+                # Redshift writes Cryptomatte AOVs to separate files, also
+                # when all other AOVs are in the multipart Exr.
+                multipart = "cryptomatte" not in aov_filenames[0].lower()
+
+            if multipart:
                 # Add preview tag because its multipartExr.
                 preview = True
             else:
