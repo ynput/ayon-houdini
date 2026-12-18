@@ -483,8 +483,71 @@ def import_plugin_module(*parts):
     return module
 
 
+def check_scene_inventory(checker, host, load_context, contexts):
+    """The scene inventory lists, updates, switches and removes."""
+    from ayon_core.tools.sceneinventory import SceneInventoryController
+
+    old_context, new_context = contexts[0], contexts[-1]
+    result = load_context.load_representations("AbcLoader", [old_context])
+    if not checker.check_result("inventory: load", result):
+        return
+    item_id = result.containers[0].scene_identifier
+    controller = SceneInventoryController(host)
+
+    def get_items(loader_name):
+        controller.reset()
+        return [
+            item for item in controller.get_container_items()
+            if item.loader_name == loader_name
+        ]
+
+    items = get_items("AbcLoader")
+    checker.check(
+        "inventory: lists the container by node path",
+        [item.item_id for item in items] == [item_id]
+        and items[0].representation_id == old_context.representation_id,
+    )
+    errors = controller.update_containers(
+        [item_id], [new_context.version_entity["version"]]
+    )
+    items = get_items("AbcLoader")
+    checker.check(
+        "inventory: update",
+        not errors
+        and len(items) == 1
+        and items[0].representation_id == new_context.representation_id,
+        f"{errors}",
+    )
+    errors = controller.switch_containers(
+        old_context.project_name,
+        "AbcArchiveLoader",
+        [item_id],
+        [old_context.representation_id],
+    )
+    items = get_items("AbcArchiveLoader")
+    checker.check(
+        "inventory: switch to another plugin",
+        not errors
+        and len(items) == 1
+        and items[0].representation_id == old_context.representation_id
+        and not get_items("AbcLoader"),
+        f"{errors}",
+    )
+    if not items:
+        return
+    errors = controller.remove_containers([items[0].item_id])
+    checker.check(
+        "inventory: remove",
+        not errors
+        and hou.node(items[0].item_id) is None
+        and not get_items("AbcArchiveLoader"),
+        f"{errors}",
+    )
+
+
 def check_host_records(checker, host, load_context, contexts):
-    """Users of the host's container records find the node by path."""
+    """Users of the host's container records get the node."""
+    from ayon_core.tools.sceneinventory import SceneInventoryController
     from ayon_houdini.api.lib import (
         get_camera_from_container,
         get_current_task_entity,
@@ -495,15 +558,30 @@ def check_host_records(checker, host, load_context, contexts):
     if not checker.check_result("records: load camera", result):
         return
     node = hou.node(result.containers[0].scene_identifier)
-    record = next(
+    host_record = next(
         record for record in host.get_containers()
         if record["objectName"] == node.path()
     )
-    checker.check("records: records hold the node", record["node"] == node)
     checker.check(
-        "records: loaded container holds the node",
-        result.containers[0]["node"] == node,
+        "records: host records hold the node", host_record["node"] == node
     )
+    checker.check(
+        "records: loaded container keeps its record with the node",
+        result.containers[0].transient_data["host_record"]["node"] == node,
+    )
+    # Inventory actions get the records of the listed items
+    controller = SceneInventoryController(host)
+    controller.get_container_items()
+    record = controller.get_containers_by_item_ids([node.path()]).get(
+        node.path()
+    )
+    checker.check(
+        "records: scene inventory gives the record with the node",
+        record is not None and record["node"] == node,
+    )
+    if record is None:
+        load_context.remove_containers(result.containers)
+        return
 
     collect_inputs = import_plugin_module("publish", "collect_inputs.py")
     camera = get_camera_from_container(node)
@@ -606,6 +684,8 @@ def main():
     check_frame_range(checker, load_context, get_contexts(
         load_context, "/apps/maya", "animationrigMain1", "abc"
     ))
+    hou.hipFile.clear(suppress_save_prompt=True)
+    check_scene_inventory(checker, host, load_context, abc)
     hou.hipFile.clear(suppress_save_prompt=True)
     check_host_records(checker, host, load_context, get_contexts(
         load_context, "/apps/blender", "cameraMain", "abc"
