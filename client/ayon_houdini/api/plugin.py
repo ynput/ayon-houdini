@@ -2,6 +2,7 @@
 """Houdini specific AYON/Pyblish plugin definitions."""
 from __future__ import annotations
 
+import collections
 import os
 import re
 from typing import Any, Dict, Optional
@@ -679,12 +680,10 @@ class HoudiniLoader(load.LoaderPlugin):
 class HoudiniLoadPlugin(LoadPlugin):
     """Base class for Houdini load plugins.
 
-    The host lists the containers once for all plugins, see
-        'HoudiniHost.get_containers'. Each operation is one undo group, see
-        'HoudiniHost.load_operation'.
-
     A container is a node with the container parameters, its path is the
-        scene identifier of the container.
+        scene identifier of the container. The scene's containers are
+        listed once for all plugins, see 'collect_containers'. Each
+        operation is one undo group, see 'HoudiniHost.load_operation'.
 
     Attributes:
         placeholder_category (str | None): Name of the node type category to
@@ -703,6 +702,37 @@ class HoudiniLoadPlugin(LoadPlugin):
 
     placeholder_category: Optional[str] = None
     placeholder_network: Optional[str] = None
+
+    def collect_containers(self) -> list[ContainerItem]:
+        data = self.load_context.collection_shared_data
+        records_by_loader = data.get("houdini_containers")
+        if records_by_loader is None:
+            records_by_loader = collections.defaultdict(list)
+            for record in pipeline.ls():
+                records_by_loader[record.get("loader")].append(record)
+            data["houdini_containers"] = records_by_loader
+        return [
+            self.container_from_record(record)
+            for record in records_by_loader.get(self.identifier, [])
+        ]
+
+    def container_from_record(self, record: dict[str, Any]) -> ContainerItem:
+        """Container of a node, as 'pipeline.parse_container' reads it.
+
+        The record is kept as 'host_record' for inventory actions.
+        """
+        return ContainerItem(
+            load_plugin_identifier=self.identifier,
+            scene_identifier=record["objectName"],
+            project_name=(
+                record.get("project_name")
+                or self.load_context.get_project_name()
+            ),
+            representation_id=record["representation"],
+            label=record["name"],
+            namespace=record["namespace"],
+            transient_data={"host_record": record},
+        )
 
     def apply_settings(self, project_settings: dict[str, Any]) -> None:
         self.collapse_paths_to_root_vars = (
@@ -865,16 +895,16 @@ class HoudiniLoadPlugin(LoadPlugin):
     ) -> ContainerItem:
         """Container of a node with the container data.
 
-        The same container 'HoudiniHost.get_containers' lists, without
-            reading the parameters back. When the load replaces a container
-            in a switch, the node takes its place, see '_take_over'.
+        The same container 'collect_containers' lists, without reading the
+            parameters back. When the load replaces a container in a
+            switch, the node takes its place, see '_take_over'.
         """
         if item.replaces is not None:
             self._take_over(node, item.replaces)
         record = dict(data)
         record["objectName"] = node.path()
         record["node"] = node
-        return self.load_context.container_from_host_record(record)
+        return self.container_from_record(record)
 
 
     def _take_over(self, node: hou.OpNode, replaces: ContainerItem) -> None:

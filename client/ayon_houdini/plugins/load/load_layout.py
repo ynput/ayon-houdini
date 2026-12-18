@@ -5,7 +5,7 @@ from typing import Any, Optional, List
 
 import ayon_api
 
-from ayon_houdini.api import plugin, pipeline
+from ayon_houdini.api import plugin
 
 from ayon_core.pipeline.load import (
     ContainerItem,
@@ -374,10 +374,8 @@ class LayoutLoader(plugin.HoudiniLoadPlugin):
             # Remove the loaded elements through their own load plugins
             elements = []
             for member in self._get_members(node):
-                record = pipeline.parse_container(member)
-                record.pop("node", None)
-                element = self.load_context.container_from_host_record(
-                    record
+                element = self.load_context.get_container_by_id(
+                    member.path()
                 )
                 if element is None:
                     member.destroy()
