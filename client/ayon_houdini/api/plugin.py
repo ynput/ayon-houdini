@@ -762,14 +762,18 @@ class HoudiniLoadPlugin(LoadPlugin):
     def get_node_name(self, item: LoadItem) -> tuple[str, str]:
         """Namespace and node name for a representation to load.
 
-        The namespace is the folder name, or the namespace the caller
-            asked for, e.g. a layout naming its elements.
+        The namespace is the folder name, or the 'namespace' option when
+            set by code, e.g. by a layout naming its elements. The option is
+            not one of 'get_options', it isn't offered to artists.
 
         Returns:
             tuple[str, str]: Namespace and node name.
 
         """
-        namespace = item.namespace or item.context.folder_entity["name"]
+        namespace = (
+            item.options.get("namespace")
+            or item.context.folder_entity["name"]
+        )
         return namespace, f"{namespace}_{item.context.product_name}"
 
     def containerise(

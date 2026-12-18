@@ -50,7 +50,8 @@ class LayoutLoader(plugin.HoudiniLoadPlugin):
 
     Elements are loaded with the load plugins of the load context, one
         batch per load plugin. Each element is loaded with its instance
-        name as namespace.
+        name as 'namespace' option, so its node is named after it and an
+        update finds the element by name.
     """
 
     product_base_types = {"layout"}
@@ -269,7 +270,7 @@ class LayoutLoader(plugin.HoudiniLoadPlugin):
 
         instance_name: str = element['instance_name']
         return loader_name, LoadItem(
-            supported_repre_context, namespace=instance_name
+            supported_repre_context, options={"namespace": instance_name}
         )
 
     def set_transformation(
