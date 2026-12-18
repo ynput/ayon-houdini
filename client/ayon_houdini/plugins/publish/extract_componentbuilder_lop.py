@@ -89,7 +89,8 @@ class ExtractComponentBuilderLOPs(plugin.HoudiniExtractorPlugin,
             except hou.OperationFailed:
                 # The cook errors are reported from `node.errors()` below
                 pass
-            else:
+
+            if not node.errors():
                 node.parm("execute").pressButton()
 
                 # The exported USD always refers to `thumbnail.png`, whether
