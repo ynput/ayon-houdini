@@ -22,6 +22,10 @@ from .load import (
 from .templated_workfile_build import (
     TemplatedWorkfileBuildModel
 )
+from .update_mode_on_launch import (
+    UpdateModeOnLaunchModel,
+    DEFAULT_UPDATE_MODE_ON_LAUNCH_SETTINGS,
+)
 
 
 class HoudiniSettings(BaseSettingsModel):
@@ -53,6 +57,10 @@ class HoudiniSettings(BaseSettingsModel):
         title="Templated Workfile Build",
         default_factory=TemplatedWorkfileBuildModel
     )
+    update_mode_on_launch: UpdateModeOnLaunchModel = SettingsField(
+        title="Set Update Mode on launch",
+        default_factory=UpdateModeOnLaunchModel,
+    )
 
 
 DEFAULT_VALUES = {
@@ -63,5 +71,6 @@ DEFAULT_VALUES = {
     "publish": DEFAULT_HOUDINI_PUBLISH_SETTINGS,
     "templated_workfile_build": {
         "profiles": []
-    }
+    },
+    "update_mode_on_launch": DEFAULT_UPDATE_MODE_ON_LAUNCH_SETTINGS,
 }

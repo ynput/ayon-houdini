@@ -37,6 +37,21 @@ from ayon_core.lib import (
     env_value_to_bool,
 )
 
+# TODO: Import directly once 'package.py' requires an ayon-core version
+#   with task in-use notification (ynput/ayon-core#2160). Until then the
+#   addon also works with older ayon-core versions.
+try:
+    from ayon_core.host import ITaskInUseHost
+    from ayon_core.pipeline.workfile.task_usage import (
+        install_task_usage_tracker,
+    )
+    HAS_TASK_IN_USE = True
+except ImportError:
+    class ITaskInUseHost:
+        """Interface is not available in older ayon-core versions."""
+
+    HAS_TASK_IN_USE = False
+
 from .lib import JSON_PREFIX
 
 
@@ -101,7 +116,9 @@ def to_license_workfile_path(path):
     return os.path.splitext(path)[0] + get_license_workfile_extension()
 
 
-class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
+class HoudiniHost(
+    HostBase, IWorkfileHost, ILoadHost, IPublishHost, ITaskInUseHost
+):
     name = "houdini"
     supports_new_workfile = True
 
@@ -175,6 +192,12 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
                         parent=hou.qt.mainWindow()
                     )
                 )
+            if HAS_TASK_IN_USE:
+                # Deferred after the workfile of the launch is loaded, the
+                #   notice can offer to save a new version of it
+                hdefereval.executeDeferred(
+                    lambda: install_task_usage_tracker(self)
+                )
 
     def workfile_has_unsaved_changes(self):
         return hou.hipFile.hasUnsavedChanges()
@@ -222,6 +245,11 @@ class HoudiniHost(HostBase, IWorkfileHost, ILoadHost, IPublishHost):
     def open_workfile(self, filepath):
         # Force forwards slashes to avoid segfault
         filepath = filepath.replace("\\", "/")
+
+        # Houdini's '-n' launch argument only covers the scene opened at
+        # startup, so re-apply the launch update mode before loading another
+        # workfile. Set before the load so the scene never cooks on open.
+        lib.apply_launch_update_mode()
 
         try:
             hou.hipFile.load(filepath,

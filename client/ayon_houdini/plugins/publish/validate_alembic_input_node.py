@@ -7,6 +7,7 @@ from ayon_core.pipeline import (
 )
 
 from ayon_houdini.api import plugin
+from ayon_houdini.api.lib import update_mode_context
 
 
 class ValidateAlembicInputNode(plugin.HoudiniInstancePlugin,
@@ -59,7 +60,8 @@ class ValidateAlembicInputNode(plugin.HoudiniInstancePlugin,
             return
 
         frame = instance.data.get("frameStart", 0)
-        geo = output_node.geometryAtFrame(frame)
+        with update_mode_context(hou.updateMode.AutoUpdate):
+            geo = output_node.geometryAtFrame(frame)
 
         invalid = False
         for prim_type in invalid_prim_types:
