@@ -3,9 +3,8 @@ from __future__ import annotations
 import os
 import platform
 import subprocess
-from pathlib import Path
-
 import hou
+
 from ayon_core.lib.vendor_bin_utils import find_executable
 from ayon_core.pipeline.load import ContainerItem, LoadError, LoadItem
 
@@ -24,6 +23,8 @@ class ShowInUsdview(plugin.HoudiniLoadPlugin):
     icon = {"type": "awesome-font", "name": "fa.code-fork", "color": "white"}
 
     def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
+        from pathlib import Path
+
         if platform.system() == "Windows":
             if hou.applicationVersion()[0] >= 20:
                 executable = "usdview.cmd"

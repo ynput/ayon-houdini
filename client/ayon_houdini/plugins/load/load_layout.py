@@ -192,9 +192,6 @@ class LayoutLoader(plugin.HoudiniLoadPlugin):
                     hou.node(container.scene_identifier)
                     for container in item_result.containers
                 ]
-                # Legacy loaders return their container node
-                if isinstance(item_result.legacy_result, hou.Node):
-                    element_containers.append(item_result.legacy_result)
                 self.log.info(
                     f"Loaded element with loader '{identifier}':"
                     f" {element_containers}"

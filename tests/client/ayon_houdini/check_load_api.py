@@ -174,22 +174,21 @@ def get_listed(load_context, container):
 
 def check_case(checker, load_context, identifier, contexts):
     old_context, new_context = contexts[0], contexts[-1]
-    name = identifier
 
     result = load_context.load_representations(identifier, [old_context])
-    if not checker.check_result(f"{name} load", result):
+    if not checker.check_result(f"{identifier} load", result):
         return
     if not checker.check(
-        f"{name} load returns one container", len(result.containers) == 1
+        f"{identifier} load returns one container", len(result.containers) == 1
     ):
         return
     container = result.containers[0]
     node = hou.node(container.scene_identifier)
-    checker.check(f"{name} container node exists", node is not None)
+    checker.check(f"{identifier} container node exists", node is not None)
 
     listed = get_listed(load_context, container)
     checker.check(
-        f"{name} listed",
+        f"{identifier} listed",
         listed is not None
         and listed.load_plugin_identifier == identifier
         and listed.representation_id == old_context.representation_id
@@ -201,10 +200,10 @@ def check_case(checker, load_context, identifier, contexts):
 
     version = new_context.version_entity["version"]
     result = load_context.update_containers([listed], version)
-    checker.check_result(f"{name} update to v{version:03d}", result)
+    checker.check_result(f"{identifier} update to v{version:03d}", result)
     listed = get_listed(load_context, container)
     checker.check(
-        f"{name} listed after update",
+        f"{identifier} listed after update",
         listed is not None
         and listed.representation_id == new_context.representation_id,
         "" if listed is None else f"{listed.representation_id}",
@@ -213,13 +212,13 @@ def check_case(checker, load_context, identifier, contexts):
         return
 
     result = load_context.remove_containers([listed])
-    checker.check_result(f"{name} remove", result)
+    checker.check_result(f"{identifier} remove", result)
     checker.check(
-        f"{name} node removed",
+        f"{identifier} node removed",
         hou.node(container.scene_identifier) is None,
     )
     checker.check(
-        f"{name} not listed after remove",
+        f"{identifier} not listed after remove",
         get_listed(load_context, container) is None,
     )
 
