@@ -735,7 +735,7 @@ class HoudiniLoadPlugin(LoadPlugin):
                 or self.load_context.get_project_name()
             ),
             representation_id=record["representation"],
-            label=record["name"],
+            label=record["node"].name(),
             namespace=record["namespace"],
             transient_data={"host_record": record},
         )
