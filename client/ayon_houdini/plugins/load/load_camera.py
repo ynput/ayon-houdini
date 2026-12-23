@@ -137,7 +137,7 @@ return aperture
             )
         ]
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         # Format file name, Houdini only wants forward slashes
         file_path = self.filepath_from_context(context).replace("\\", "/")
@@ -167,7 +167,7 @@ return aperture
 
         return [self.containerise(item, node_name, namespace, [node])]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         node = self.get_container_node(container)

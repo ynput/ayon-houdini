@@ -23,7 +23,7 @@ class ShowInUsdview(plugin.HoudiniLoadPlugin):
 
     icon = {"type": "awesome-font", "name": "fa.code-fork", "color": "white"}
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         if platform.system() == "Windows":
             if hou.applicationVersion()[0] >= 20:
                 executable = "usdview.cmd"

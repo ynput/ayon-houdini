@@ -23,7 +23,7 @@ class VdbLoader(plugin.HoudiniLoadPlugin):
     placeholder_category = "Sop"
     placeholder_network = "/obj/geo1"
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         namespace, node_name = self.get_node_name(item)
 
@@ -48,7 +48,7 @@ class VdbLoader(plugin.HoudiniLoadPlugin):
             item, node_name, namespace, [container, file_node]
         )]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         node = self.get_container_node(container)

@@ -32,7 +32,7 @@ class FilePathLoader(plugin.HoudiniLoadPlugin):
     product_base_types = {"*"}
     representations = {"*"}
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         _, node_name = self.get_node_name(item)
 
@@ -47,7 +47,7 @@ class FilePathLoader(plugin.HoudiniLoadPlugin):
         )
         return [self.get_hda_container_item(node, item)]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         # First we handle backwards compatibility where this loader still

@@ -307,7 +307,7 @@ class LayoutLoader(plugin.HoudiniLoadPlugin):
         with open(path, "r") as fp:
             return json.load(fp)
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         namespace, node_name = self.get_node_name(item)
 
@@ -333,7 +333,7 @@ class LayoutLoader(plugin.HoudiniLoadPlugin):
         )
         return [container]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         data = self._read_layout(context)
@@ -369,7 +369,7 @@ class LayoutLoader(plugin.HoudiniLoadPlugin):
         self._set_members(container_node, updated_containers)
         self.set_container_representation(container_node, context)
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         node = self.get_container_node(container)
         if self.remove_layout_container_members:
             # Remove the loaded elements through their own load plugins

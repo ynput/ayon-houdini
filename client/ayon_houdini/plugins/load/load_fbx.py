@@ -26,7 +26,7 @@ class FbxLoader(plugin.HoudiniLoadPlugin):
     placeholder_category = "Object"
     placeholder_network = "/obj"
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         # get file path from context
         file_path = self.filepath_from_context(context)
@@ -43,7 +43,7 @@ class FbxLoader(plugin.HoudiniLoadPlugin):
         # Moves the created nodes to the AYON_CONTAINERS subnetwork
         return [self.containerise(item, node_name, namespace, nodes)]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         node = self.get_container_node(container)

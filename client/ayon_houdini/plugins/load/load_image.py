@@ -49,7 +49,7 @@ class ImageLoader(plugin.HoudiniLoadPlugin):
     placeholder_category = "Cop2"
     placeholder_network = "/img/copnet1"
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         # Get the root node
         parent = get_image_ayon_container()
@@ -69,7 +69,7 @@ class ImageLoader(plugin.HoudiniLoadPlugin):
         # todo: add folder="AYON"
         return [self.imprint_container(node, item, node_name, namespace)]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         node = self.get_container_node(container)
@@ -82,7 +82,7 @@ class ImageLoader(plugin.HoudiniLoadPlugin):
         node.setParms(parms)
         self.set_container_representation(node, context)
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         node = self.get_container_node(container)
 
         # Let's clean up the IMAGES COP2 network

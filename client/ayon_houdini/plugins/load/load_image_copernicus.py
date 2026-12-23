@@ -64,7 +64,7 @@ class ImageCopernicusLoader(plugin.HoudiniLoadPlugin):
             return
         super().apply_settings(project_settings)
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         namespace, node_name = self.get_node_name(item)
 
@@ -91,14 +91,14 @@ class ImageCopernicusLoader(plugin.HoudiniLoadPlugin):
             node, item, node_name, namespace, folder="AYON"
         )]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         node = self.get_container_node(container)
         node.setParms({"filename": self.format_path(context)})
         self.set_container_representation(node, context)
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         node = self.get_container_node(container)
 
         # Let's clean up the IMAGES COP2 network

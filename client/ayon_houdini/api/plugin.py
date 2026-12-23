@@ -859,7 +859,7 @@ class HoudiniLoadPlugin(LoadPlugin):
         node.setParms({"representation": context.representation_id})
         imprint(node, {"project_name": context.project_name}, update=True)
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         self.get_container_node(container).destroy()
 
     def create_load_placeholder_node(

@@ -27,7 +27,7 @@ class USDReferenceLoader(plugin.HoudiniLoadPlugin):
     placeholder_category = "Lop"
     placeholder_network = "/stage"
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
         # Format file name, Houdini only wants forward slashes
         file_path = self.filepath_from_context(context)
@@ -47,7 +47,7 @@ class USDReferenceLoader(plugin.HoudiniLoadPlugin):
             container, item, node_name, namespace
         )]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         node = self.get_container_node(container)

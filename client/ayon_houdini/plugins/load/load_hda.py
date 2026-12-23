@@ -27,7 +27,7 @@ class HdaLoader(plugin.HoudiniLoadPlugin):
     extensions = {"hda"}
     order = -10
 
-    def load(self, item: LoadItem) -> list[ContainerItem]:
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         context = item.context
 
         # Format file name, Houdini only wants forward slashes
@@ -54,7 +54,7 @@ class HdaLoader(plugin.HoudiniLoadPlugin):
             hda_node, item, node_name, namespace
         )]
 
-    def update(
+    def _update_container(
         self, container: ContainerItem, context: RepresentationContext
     ) -> None:
         hda_node = self.get_container_node(container)
@@ -79,7 +79,7 @@ class HdaLoader(plugin.HoudiniLoadPlugin):
         parm_group.append(parm_folder)
         hda_node.setParmTemplateGroup(parm_group)
 
-    def remove(self, container: ContainerItem) -> None:
+    def _remove_container(self, container: ContainerItem) -> None:
         node = self.get_container_node(container)
         parent = node.parent()
         node.destroy()

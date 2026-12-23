@@ -340,7 +340,7 @@ def switch_to_plugin(load_context, identifier, old, context):
 
     def remove(container):
         positions.append(hou.node(container.scene_identifier).position())
-        type(plugin).remove(plugin, container)
+        type(plugin)._remove_container(plugin, container)
 
     plugin.remove = remove
     try:
