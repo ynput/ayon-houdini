@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pyblish.api
 
+from ayon_core.lib import BoolDef
 from ayon_core.pipeline import AYONPyblishPluginMixin, PublishError
 from ayon_houdini.api import plugin
 from ayon_houdini.api.lib import update_mode_context
@@ -42,25 +43,61 @@ def compute_all_dependencies(
     return UsdUtils.ComputeAllDependencies(filepath, expand_udim_tiles)
 
 
-class CollectComponentBuilderLOPs(plugin.HoudiniInstancePlugin,
+class ExtractComponentBuilderLOPs(plugin.HoudiniExtractorPlugin,
                                   AYONPyblishPluginMixin):
+    """Export the Component Output LOP with all the files it depends on."""
 
-    # Run after `CollectResourcesPath`
-    order = pyblish.api.CollectorOrder + 0.496
+    # Run before `ExtractUSD`, which remaps paths to the files of the other
+    # instances in the publish using their representations.
+    order = pyblish.api.ExtractorOrder - 0.01
     families = ["componentbuilder"]
-    label = "Collect Componentbuilder LOPs"
+    label = "Extract Component Builder LOPs"
+
+    # Generate Thumbnail button for each thumbnail mode of the node
+    thumbnail_buttons = {
+        0: "executefile",  # Existing Image
+        1: "executegl",  # Houdini GL
+        2: "executerender",  # Render
+        3: "executeviewport",  # Viewport
+    }
+
+    @classmethod
+    def get_attribute_defs(cls):
+        return [
+            BoolDef(
+                "generate_thumbnail",
+                label="Generate Component Builder thumbnail",
+                tooltip=(
+                    "Generate the component's thumbnail on publish, using the"
+                    " thumbnail settings of the node.\n"
+                    "Turn this off to publish the existing thumbnail."
+                ),
+                default=True,
+            )
+        ]
 
     def process(self, instance):
 
         node = hou.node(instance.data["instance_node"])
+        attr_values = self.get_attr_values_from_data(instance.data)
 
-        # Render the component builder LOPs
-        # TODO: Do we want this? or use existing frames? Usually a Collector
-        #  should not 'extract' but in this case we need the resulting USD
-        #  file.
+        # Force cook so `node.errors()` below is up to date. Pressing execute
+        # fails silently and doesn't report the cook errors on the node.
         with update_mode_context(hou.updateMode.AutoUpdate):
-            node.cook(force=True)  # required to clear existing errors
-        node.parm("execute").pressButton()
+            try:
+                node.cook(force=True)
+            except hou.OperationFailed:
+                # The cook errors are reported from `node.errors()` below
+                pass
+
+            if not node.errors():
+                node.parm("execute").pressButton()
+
+                # The exported USD always refers to `thumbnail.png`, whether
+                # or not the thumbnail was generated.
+                if attr_values.get("generate_thumbnail", True):
+                    mode = node.evalParm("thumbnailmode")
+                    node.parm(self.thumbnail_buttons[mode]).pressButton()
 
         errors = node.errors()
         if errors:
@@ -92,7 +129,7 @@ class CollectComponentBuilderLOPs(plugin.HoudiniInstancePlugin,
         for unresolved in unresolved_paths:
             self.log.warning(f"Cannot be resolved: {unresolved}")
 
-        self.log.debug(f"Collecting USD: {filepath}")
+        self.log.debug(f"Extracted USD: {filepath}")
 
         # Used to compare resolved paths against
         filepath = Path(filepath).resolve()
@@ -109,8 +146,8 @@ class CollectComponentBuilderLOPs(plugin.HoudiniInstancePlugin,
 
             # Files outside the component folder only appear when
             # "Localize External Non-USD Files" is off. They are skipped
-            # here so collection doesn't crash (e.g. on another drive);
-            # `ValidateComponentBuilderLocalize` fails the publish instead.
+            # here so extraction doesn't crash (e.g. on another drive);
+            # `ValidateComponentBuilderLocalize` fails the publish before it.
             if not src_path.is_relative_to(src_root_dir):
                 # Shorten paths under the workfile folder to `$HIP/...`
                 hip = Path(hou.getenv("HIP")).resolve().as_posix()
