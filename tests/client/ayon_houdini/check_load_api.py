@@ -51,13 +51,13 @@ CASES = [
     ("CameraLoader", "/apps/blender", "cameraMain", "abc"),
     ("BgeoLoader", "/apps/houdini", "pointcacheCacheNodeTest", "bgeo.sc"),
     ("VdbLoader", "/apps/houdini", "vdbcacheCacheNodeTest", "vdb"),
-    ("FbxLoader", "/sweep/ayon-blender/fbx_maya_179", "modelMayaFbx", "fbx"),
+    ("FbxLoader", "/apps/maya", "SK_mayaAudSkel", "fbx"),
     ("HdaLoader", "/film/sh020", "sh020_PR459B", "hda"),
-    ("ImageLoader", "/sweep/resolve_issue4/sh030", "plateVideo_1", "exr"),
+    ("ImageLoader", "/apps/maya", "renderAnimationMain_beauty", "exr"),
     (
         "ImageCopernicusLoader",
-        "/sweep/resolve_issue4/sh030",
-        "plateVideo_1",
+        "/apps/maya",
+        "renderAnimationMain_beauty",
         "exr",
     ),
     ("USDSublayerLoader", "/apps/maya", "usdMain", "usd"),
@@ -67,7 +67,7 @@ CASES = [
     ("LOPLoadShotLoader", "/apps/maya", "usdMain", "usd"),
     ("FilePathLoader", "/apps/houdini", "pointcacheCacheNodeTest", "bgeo.sc"),
     ("LayoutLoader", "/apps/maya", "layoutMain", "json"),
-    ("AssLoader", "/sweep/ayon-maya/ass_looks", "assMain", "ass"),
+    ("AssLoader", "/apps/maya", "assMain", "ass"),
 ]
 # Plugins of the add-on not covered by CASES, with the reason
 NOT_CHECKED = {
