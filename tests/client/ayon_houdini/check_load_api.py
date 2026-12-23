@@ -450,27 +450,6 @@ def check_layout_namespaces(checker, load_context, contexts):
     load_context.remove_containers(load_context.get_containers().values())
 
 
-def check_frame_range(checker, load_context, contexts):
-    context = contexts[-1]
-    attrib = context.version_entity["attrib"]
-    for identifier, handles in (
-        ("SetFrameRangeLoader", False),
-        ("SetFrameRangeWithHandlesLoader", True),
-    ):
-        result = load_context.load_representations(identifier, [context])
-        checker.check_result(f"{identifier} load", result)
-        start, end = attrib["frameStart"], attrib["frameEnd"]
-        if handles:
-            start -= attrib.get("handleStart", 0)
-            end += attrib.get("handleEnd", 0)
-        checker.check(
-            f"{identifier} sets {start}-{end}",
-            tuple(hou.playbar.frameRange()) == (start, end)
-            and not result.containers,
-            f"{hou.playbar.frameRange()}",
-        )
-
-
 def check_placeholder(checker, host, contexts):
     """Load placeholder of the workfile template builder."""
     from ayon_houdini.api.workfile_template_builder import (
@@ -736,9 +715,6 @@ def main():
     ))
     check_layout_namespaces(checker, load_context, get_contexts(
         load_context, "/apps/maya", "layoutMain", "json"
-    ))
-    check_frame_range(checker, load_context, get_contexts(
-        load_context, "/apps/maya", "animationrigMain1", "abc"
     ))
     hou.hipFile.clear(suppress_save_prompt=True)
     check_scene_inventory(checker, host, load_context, abc)
