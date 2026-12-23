@@ -62,6 +62,15 @@ class HdaLoader(plugin.HoudiniLoadPlugin):
             context.to_legacy_dict()
         )
         file_path = file_path.replace("\\", "/")
+        type_name = hda_node.type().name()
+        if not any(
+            definition.nodeTypeName() == type_name
+            for definition in hou.hda.definitionsInFile(file_path)
+        ):
+            raise LoadError(
+                f"'{context.product_name}' does not define node type"
+                f" '{type_name}', load it as a new node instead"
+            )
         hou.hda.installFile(file_path)
         defs = hda_node.type().allInstalledDefinitions()
         def_paths = [d.libraryFilePath() for d in defs]

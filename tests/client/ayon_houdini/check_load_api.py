@@ -349,6 +349,28 @@ def check_change_representation(
     load_context.remove_containers([listed or container])
 
 
+def check_hda_other_product(checker, load_context, contexts, other_contexts):
+    """An HDA container can't change to an HDA of another node type."""
+    result = load_context.load_representations("HdaLoader", contexts[-1:])
+    if not checker.check_result("hda other product: load", result):
+        return
+    container = result.containers[0]
+    type_name = hou.node(container.scene_identifier).type().name()
+    result = load_context.change_representations(
+        [(container, other_contexts[-1])]
+    )
+    node = hou.node(container.scene_identifier)
+    checker.check(
+        "hda other product: fails with a clear error, node unchanged",
+        not result.success
+        and "does not define node type" in result.items[0].error
+        and node.type().name() == type_name
+        and node.evalParm("representation") == container.representation_id,
+        result.items[0].error,
+    )
+    load_context.remove_containers([container])
+
+
 def check_layout_namespaces(checker, load_context, contexts):
     """Layout elements are named after their instance names."""
     import json
@@ -654,6 +676,10 @@ def main():
     check_change_representation(
         checker, load_context, "LOPLoadAssetLoader", usd, usd_abc, "file"
     )
+    check_hda_other_product(checker, load_context, *[
+        get_contexts(load_context, "/film/sh020", product_name, "hda")
+        for product_name in ("sh020_PR459B", "sh020_PR459")
+    ])
     check_layout_namespaces(checker, load_context, get_contexts(
         load_context, "/apps/maya", "layoutMain", "json"
     ))
