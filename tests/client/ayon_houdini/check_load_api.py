@@ -1,10 +1,10 @@
 """Check the Houdini load plugins through 'LoadContext' with AYON data.
 
-For each load plugin: load, list, update to another version, switch and
-remove a published representation, like the loader tool and scene inventory
-do. Also checks that one load operation is one undo step, switching to
-another load plugin, the workfile template builder placeholder hooks and
-the add-on's users of the host's container records.
+For each load plugin: load, list, update to another version and remove a
+published representation, like the loader tool and scene inventory do. Also
+checks updates to another product and representation, that one load
+operation is one undo step, the workfile template builder placeholder hooks
+and the add-on's users of the host's container records.
 
 Representations are looked up by folder path, product and representation
 name in the project, cases without published data are skipped. Nothing is
@@ -212,21 +212,6 @@ def check_case(checker, load_context, identifier, contexts):
     if listed is None:
         return
 
-    # Switch of an own container updates it in place
-    result = load_context.switch_containers(
-        identifier, [(listed, old_context)]
-    )
-    checker.check_result(f"{name} switch back", result)
-    listed = get_listed(load_context, container)
-    checker.check(
-        f"{name} listed after switch",
-        listed is not None
-        and listed.representation_id == old_context.representation_id
-        and hou.node(listed.scene_identifier) is not None,
-    )
-    if listed is None:
-        return
-
     result = load_context.remove_containers([listed])
     checker.check_result(f"{name} remove", result)
     checker.check(
@@ -239,20 +224,14 @@ def check_case(checker, load_context, identifier, contexts):
     )
 
 
-def check_undo(checker, load_context, contexts):
+def check_undo(checker, load_context, contexts, other_contexts):
     """Each operation on a selection is one undo step."""
     if not hou.undos.areEnabled():
         checker.check("undo: undos enabled", False)
         return
     old_context, new_context = contexts[0], contexts[-1]
+    other_context = other_contexts[-1]
     hou.hipFile.clear(suppress_save_prompt=True)
-
-    def get_plugin_ids():
-        load_context.reset_containers()
-        return sorted(
-            container.load_plugin_identifier
-            for container in load_context.get_containers().values()
-        )
 
     def get_containers(paths):
         load_context.reset_containers()
@@ -305,117 +284,69 @@ def check_undo(checker, load_context, contexts):
         lambda: get_repre_ids(paths) == [new_context.representation_id] * 2,
     )
 
-    result = load_context.switch_containers(
-        "AbcArchiveLoader",
-        [(container, old_context) for container in get_containers(paths)],
+    result = load_context.change_representations(
+        [(container, other_context) for container in get_containers(paths)]
     )
-    checker.check_result("undo: switch 2 to AbcArchiveLoader", result)
-    new_paths = [
-        container.scene_identifier for container in result.containers
-    ]
-    # Check by load plugin, a new node can get the path of an old node
-    # removed before it
+    checker.check_result("undo: update 2 to another product", result)
     check_undo_redo(
-        "switch",
-        lambda: get_plugin_ids() == ["AbcLoader"] * 2,
-        lambda: get_plugin_ids() == ["AbcArchiveLoader"] * 2,
+        "update",
+        lambda: get_repre_ids(paths) == [new_context.representation_id] * 2,
+        lambda: get_repre_ids(paths) == [other_context.representation_id] * 2,
     )
 
-    result = load_context.remove_containers(get_containers(new_paths))
+    result = load_context.remove_containers(get_containers(paths))
     checker.check_result("undo: remove 2", result)
     check_undo_redo(
-        "remove", lambda: all_exist(new_paths), lambda: none_exist(new_paths)
+        "remove", lambda: all_exist(paths), lambda: none_exist(paths)
     )
 
 
-def switch_to_plugin(load_context, identifier, old, context):
-    """Switch a container, with the old node's position on its removal.
+def check_change_representation(
+    checker, load_context, identifier, old_context, new_context, parm_name
+):
+    """Update a container to another product or representation.
 
-    The loader of the new node may move nearby nodes out of its way, also
-        the old node, so the new node takes the place the old node has
-        when it is removed.
+    The plugin that loaded the container updates it, its node reads the
+        file of the new representation.
     """
-    plugin = load_context.get_plugin(old.load_plugin_identifier)
-    positions = []
+    from ayon_core.pipeline.load import get_representation_path_from_context
 
-    def remove(container):
-        positions.append(hou.node(container.scene_identifier).position())
-        type(plugin)._remove_container(plugin, container)
-
-    plugin.remove = remove
-    try:
-        result = load_context.switch_containers(identifier, [(old, context)])
-    finally:
-        del plugin.remove
-    return result, positions[0] if positions else None
-
-
-def check_switch_plugin(checker, load_context, contexts):
-    """Switch a container to another load plugin."""
-    result = load_context.load_representations("AbcLoader", contexts[:1])
-    if not checker.check_result("switch plugin: load", result):
+    name = (
+        f"change {identifier} {old_context.product_name}"
+        f" {old_context.representation_name} >"
+        f" {new_context.product_name} {new_context.representation_name}"
+    )
+    result = load_context.load_representations(identifier, [old_context])
+    if not checker.check_result(f"{name}: load", result):
         return
-    old = result.containers[0]
-    result, position = switch_to_plugin(
-        load_context, "AbcArchiveLoader", old, contexts[-1]
+    container = result.containers[0]
+    result = load_context.change_representations([(container, new_context)])
+    checker.check_result(name, result)
+
+    listed = get_listed(load_context, container)
+    node = hou.node(container.scene_identifier)
+    parm = next(
+        (
+            parm
+            for parm in [node.parm(parm_name)]
+            + [child.parm(parm_name) for child in node.children()]
+            if parm is not None
+        ),
+        None,
     )
-    checker.check_result("switch plugin: AbcLoader > AbcArchiveLoader", result)
-    new = result.containers[0] if result.containers else None
-    new_node = None if new is None else hou.node(new.scene_identifier)
+    path = get_representation_path_from_context(new_context.to_legacy_dict())
     checker.check(
-        "switch plugin: old removed, new loaded in its place",
-        hou.node(old.scene_identifier) is None
-        and new_node is not None
-        and new_node.type().name() == "alembicarchive"
-        and new_node.position() == position,
+        f"{name}: listed with the new representation, reads its file",
+        listed is not None
+        and listed.load_plugin_identifier == identifier
+        and listed.representation_id == new_context.representation_id
+        and parm is not None
+        and os.path.normcase(os.path.normpath(parm.eval()))
+        == os.path.normcase(os.path.normpath(path)),
+        f"label '{listed and listed.label}', node '{node.name()}',"
+        f" {parm_name} '{parm and parm.eval()}'",
     )
-    if new is not None:
-        listed = get_listed(load_context, new)
-        checker.check(
-            "switch plugin: listed with the new plugin",
-            listed is not None
-            and listed.load_plugin_identifier == "AbcArchiveLoader",
-        )
-        load_context.remove_containers([listed])
-
-
-def check_switch_connections(checker, load_context, contexts):
-    """A switch to another plugin keeps the node's connections."""
-    result = load_context.load_representations(
-        "USDReferenceLoader", contexts[:1]
-    )
-    if not checker.check_result("switch connections: load", result):
-        return
-    old = result.containers[0]
-    old_node = hou.node(old.scene_identifier)
-    network = old_node.parent()
-    upstream = network.createNode("null", "upstream")
-    downstream = network.createNode("null", "downstream")
-    old_node.setInput(0, upstream)
-    downstream.setInput(0, old_node)
-
-    result, position = switch_to_plugin(
-        load_context, "USDSublayerLoader", old, contexts[-1]
-    )
-    checker.check_result(
-        "switch connections: USDReferenceLoader > USDSublayerLoader", result
-    )
-    new_node = None
-    if result.containers:
-        new_node = hou.node(result.containers[0].scene_identifier)
-    checker.check(
-        "switch connections: new node takes position and connections",
-        hou.node(old.scene_identifier) is None
-        and new_node is not None
-        and new_node.type().name() == "sublayer"
-        and new_node.position() == position
-        and new_node.inputs()[:1] == (upstream,)
-        and downstream.inputs() == (new_node,),
-        f"{new_node} inputs {new_node and new_node.inputs()},"
-        f" downstream inputs {downstream.inputs()}",
-    )
-    load_context.reset_containers()
-    load_context.remove_containers(load_context.get_containers().values())
+    load_context.remove_containers([listed or container])
 
 
 def check_layout_namespaces(checker, load_context, contexts):
@@ -518,8 +449,10 @@ def import_plugin_module(*parts):
     return module
 
 
-def check_scene_inventory(checker, host, load_context, contexts):
-    """The scene inventory lists, updates, switches and removes."""
+def check_scene_inventory(
+    checker, host, load_context, contexts, other_contexts
+):
+    """The scene inventory lists, updates and removes."""
     from ayon_core.tools.sceneinventory import SceneInventoryController
 
     old_context, new_context = contexts[0], contexts[-1]
@@ -553,29 +486,26 @@ def check_scene_inventory(checker, host, load_context, contexts):
         and items[0].representation_id == new_context.representation_id,
         f"{errors}",
     )
-    errors = controller.switch_containers(
-        old_context.project_name,
-        "AbcArchiveLoader",
+    other_context = other_contexts[-1]
+    errors = controller.change_representations(
+        other_context.project_name,
         [item_id],
-        [old_context.representation_id],
+        [other_context.representation_id],
     )
-    items = get_items("AbcArchiveLoader")
+    items = get_items("AbcLoader")
     checker.check(
-        "inventory: switch to another plugin",
+        "inventory: update to another product",
         not errors
         and len(items) == 1
-        and items[0].representation_id == old_context.representation_id
-        and not get_items("AbcLoader"),
+        and items[0].representation_id == other_context.representation_id,
         f"{errors}",
     )
-    if not items:
-        return
-    errors = controller.remove_containers([items[0].item_id])
+    errors = controller.remove_containers([item_id])
     checker.check(
         "inventory: remove",
         not errors
-        and hou.node(items[0].item_id) is None
-        and not get_items("AbcArchiveLoader"),
+        and hou.node(item_id) is None
+        and not get_items("AbcLoader"),
         f"{errors}",
     )
 
@@ -708,16 +638,27 @@ def main():
             )
 
     abc = get_contexts(load_context, "/apps/maya", "pointcacheMain", "abc")
-    check_undo(checker, load_context, abc)
-    check_switch_plugin(checker, load_context, abc)
-    check_switch_connections(checker, load_context, get_contexts(
-        load_context, "/apps/maya", "usdMain", "usd"
-    ))
+    other_abc = get_contexts(
+        load_context, "/apps/maya", "pointcachePostviz", "abc"
+    )
+    check_undo(checker, load_context, abc, other_abc)
+    check_change_representation(
+        checker, load_context, "AbcLoader", abc[-1], other_abc[-1], "fileName"
+    )
+    usd, usd_abc = (
+        get_contexts(
+            load_context, "/apps/maya", "animationrigMain1", repre_name
+        )[-1]
+        for repre_name in ("usd", "abc")
+    )
+    check_change_representation(
+        checker, load_context, "LOPLoadAssetLoader", usd, usd_abc, "file"
+    )
     check_layout_namespaces(checker, load_context, get_contexts(
         load_context, "/apps/maya", "layoutMain", "json"
     ))
     hou.hipFile.clear(suppress_save_prompt=True)
-    check_scene_inventory(checker, host, load_context, abc)
+    check_scene_inventory(checker, host, load_context, abc, other_abc)
     hou.hipFile.clear(suppress_save_prompt=True)
     check_host_records(checker, host, load_context, get_contexts(
         load_context, "/apps/blender", "cameraMain", "abc"

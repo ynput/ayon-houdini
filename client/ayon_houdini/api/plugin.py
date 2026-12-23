@@ -804,7 +804,7 @@ class HoudiniLoadPlugin(LoadPlugin):
             suffix="",
         )
         return self._get_container_item(
-            node, item, self._get_container_data(item.context, name, namespace)
+            node, self._get_container_data(item.context, name, namespace)
         )
 
     def imprint_container(
@@ -823,7 +823,7 @@ class HoudiniLoadPlugin(LoadPlugin):
         """
         data = self._get_container_data(item.context, name, namespace)
         imprint(node, data, folder=folder)
-        return self._get_container_item(node, item, data)
+        return self._get_container_item(node, data)
 
     def get_hda_container_item(
         self, node: hou.OpNode, item: LoadItem
@@ -840,7 +840,6 @@ class HoudiniLoadPlugin(LoadPlugin):
         """
         return self._get_container_item(
             node,
-            item,
             self._get_container_data(item.context, node.name(), node.path()),
         )
 
@@ -901,49 +900,17 @@ class HoudiniLoadPlugin(LoadPlugin):
         }
 
     def _get_container_item(
-        self, node: hou.OpNode, item: LoadItem, data: dict[str, Any]
+        self, node: hou.OpNode, data: dict[str, Any]
     ) -> ContainerItem:
         """Container of a node with the container data.
 
         The same container 'collect_containers' lists, without reading the
-            parameters back. When the load replaces a container in a
-            switch, the node takes its place, see '_take_over'.
+            parameters back.
         """
-        if item.replaces is not None:
-            self._take_over(node, item.replaces)
         record = dict(data)
         record["objectName"] = node.path()
         record["node"] = node
         return self.container_from_record(record)
-
-
-    def _take_over(self, node: hou.OpNode, replaces: ContainerItem) -> None:
-        """Put the node where the node of the replaced container is.
-
-        The node gets the position and the connections of the old node when
-            both are in the same network, e.g. a USD layer replacing a USD
-            reference in a LOP network. The old node is removed after the
-            load.
-        """
-        old_node = hou.node(replaces.scene_identifier)
-        if old_node is None or old_node.parent() != node.parent():
-            return
-
-        node.setPosition(old_node.position())
-        max_inputs = node.type().maxNumInputs()
-        for connection in old_node.inputConnections():
-            if connection.inputIndex() < max_inputs:
-                node.setInput(
-                    connection.inputIndex(),
-                    connection.inputNode(),
-                    connection.outputIndex(),
-                )
-        max_outputs = node.type().maxNumOutputs()
-        for connection in old_node.outputConnections():
-            if connection.outputIndex() < max_outputs:
-                connection.outputNode().setInput(
-                    connection.inputIndex(), node, connection.outputIndex()
-                )
 
 
 class HoudiniInstancePlugin(pyblish.api.InstancePlugin):
