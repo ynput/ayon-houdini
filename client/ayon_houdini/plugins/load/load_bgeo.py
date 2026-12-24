@@ -1,37 +1,37 @@
 # -*- coding: utf-8 -*-
-import hou
+from __future__ import annotations
 
-from ayon_houdini.api import (
-    pipeline,
-    plugin,
-    lib
+import hou
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadError,
+    LoadItem,
+    RepresentationContext,
 )
 
+from ayon_houdini.api import plugin
 
-class BgeoLoader(plugin.HoudiniLoader):
+
+class BgeoLoader(plugin.HoudiniLoadPlugin):
     """Load bgeo files to Houdini."""
 
     label = "Load bgeo"
     product_base_types = {"*"}
-    product_types = product_base_types
     representations = {"*"}
     extensions = {
         "bgeo", "bgeosc", "bgeogz",
         "bgeo.sc", "bgeo.gz", "bgeo.lzma", "bgeo.bz2"}
     order = -10
-    icon = "code-fork"
-    color = "orange"
 
-    def load(self, context, name=None, namespace=None, options=None):
-        # Get the root node
-        obj = hou.node("/obj")
+    placeholder_category = "Sop"
+    placeholder_network = "/obj/geo1"
 
-        # Define node name
-        namespace = namespace if namespace else context["folder"]["name"]
-        node_name = "{}_{}".format(namespace, name) if namespace else name
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
+        namespace, node_name = self.get_node_name(item)
 
         # Create a new geo node
-        container = obj.createNode("geo", node_name=node_name)
+        container = hou.node("/obj").createNode("geo", node_name=node_name)
 
         # Remove the file node, it only loads static meshes
         # Houdini 17 has removed the file node from the geo node
@@ -47,59 +47,20 @@ class BgeoLoader(plugin.HoudiniLoader):
         # Set display on last node
         file_node.setDisplayFlag(True)
 
-        nodes = [container, file_node]
-        self[:] = nodes
+        return [self.containerise(
+            item, node_name, namespace, [container, file_node]
+        )]
 
-        return pipeline.containerise(
-            node_name,
-            namespace,
-            nodes,
-            context,
-            self.__class__.__name__,
-            suffix="",
+    def _update_container(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
+        node = self.get_container_node(container)
+        file_node = next(
+            (n for n in node.children() if n.type().name() == "file"),
+            None
         )
+        if file_node is None:
+            raise LoadError("Could not find node of type `file`")
 
-    def update(self, container, context):
-        repre_entity = context["representation"]
-        node = container["node"]
-        try:
-            file_node = next(
-                n for n in node.children() if n.type().name() == "file"
-            )
-        except StopIteration:
-            self.log.error("Could not find node of type `alembic`")
-            return
-
-        # Update the file path
         file_node.setParms({"file": self.format_path(context)})
-
-        # Update attribute
-        node.setParms({"representation": repre_entity["id"]})
-        lib.imprint(
-            node,
-            {"project_name": context["project"]["name"]},
-            update=True
-        )
-
-    def remove(self, container):
-        node = container["node"]
-        node.destroy()
-
-    def switch(self, container, context):
-        self.update(container, context)
-
-    def create_load_placeholder_node(
-        self, node_name: str, placeholder_data: dict
-    ) -> hou.Node:
-        """Define how to create a placeholder node for this loader for the
-        Workfile Template Builder system."""
-        # Create node
-        network = lib.find_active_network(
-            category=hou.sopNodeTypeCategory(),
-            default="/obj/geo1"
-        )
-        if not network:
-            network = hou.node("/obj").createNode("geo", "geo1")
-        node = network.createNode("null", node_name=node_name)
-        node.moveToGoodPosition()
-        return node
+        self.set_container_representation(node, context)

@@ -1,39 +1,41 @@
 # -*- coding: utf-8 -*-
+from __future__ import annotations
+
 import os
+
 import hou
-from ayon_core.pipeline import (
-    get_representation_path,
-    AYON_CONTAINER_ID
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadError,
+    LoadItem,
+    RepresentationContext,
+    get_representation_path_from_context,
 )
-from ayon_core.pipeline.load import LoadError
+
 from ayon_houdini.api import (
-    lib,
     pipeline,
     plugin
 )
 
 
-class HdaLoader(plugin.HoudiniLoader):
+class HdaLoader(plugin.HoudiniLoadPlugin):
     """Load Houdini Digital Asset file."""
 
     product_base_types = {"hda"}
-    product_types = product_base_types
     label = "Load Hda"
     representations = {"*"}
     extensions = {"hda"}
     order = -10
-    icon = "code-fork"
-    color = "orange"
 
-    def load(self, context, name=None, namespace=None, data=None):
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
 
         # Format file name, Houdini only wants forward slashes
         file_path = self.filepath_from_context(context)
         file_path = os.path.normpath(file_path)
         file_path = file_path.replace("\\", "/")
 
-        namespace = namespace or context["folder"]["name"]
-        node_name = "{}_{}".format(namespace, name) if namespace else name
+        namespace, node_name = self.get_node_name(item)
 
         hou.hda.installFile(file_path)
 
@@ -48,40 +50,34 @@ class HdaLoader(plugin.HoudiniLoader):
         hda_node = parent_node.createNode(type_name, node_name)
         hda_node.moveToGoodPosition()
 
-        # Imprint it manually
-        data = {
-            "schema": "ayon:container-3.0",
-            "id": AYON_CONTAINER_ID,
-            "name": node_name,
-            "namespace": namespace,
-            "loader": self.__class__.__name__,
-            "representation": context["representation"]["id"],
-            "project_name": context["project"]["name"],
-        }
+        return [self.imprint_container(
+            hda_node, item, node_name, namespace
+        )]
 
-        lib.imprint(hda_node, data)
-
-        return hda_node
-
-    def update(self, container, context):
-
-        repre_entity = context["representation"]
-        hda_node = container["node"]
-        file_path = get_representation_path(repre_entity)
+    def _update_container(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
+        hda_node = self.get_container_node(container)
+        file_path = get_representation_path_from_context(
+            context.to_legacy_dict()
+        )
         file_path = file_path.replace("\\", "/")
+        type_name = hda_node.type().name()
+        if not any(
+            definition.nodeTypeName() == type_name
+            for definition in hou.hda.definitionsInFile(file_path)
+        ):
+            raise LoadError(
+                f"'{context.product_name}' does not define node type"
+                f" '{type_name}', load it as a new node instead"
+            )
         hou.hda.installFile(file_path)
         defs = hda_node.type().allInstalledDefinitions()
         def_paths = [d.libraryFilePath() for d in defs]
         new = def_paths.index(file_path)
         defs[new].setIsPreferred(True)
-        hda_node.setParms({
-            "representation": repre_entity["id"]
-        })
-        lib.imprint(
-            hda_node,
-            {"project_name": context["project"]["name"]},
-            update=True
-        )
+        self.set_container_representation(hda_node, context)
+
         # Move the Extra parameter folder to the back.
         parm_group = hda_node.parmTemplateGroup()
         # The name 'Extra' is a hard coded name in AYON.
@@ -92,8 +88,8 @@ class HdaLoader(plugin.HoudiniLoader):
         parm_group.append(parm_folder)
         hda_node.setParmTemplateGroup(parm_group)
 
-    def remove(self, container):
-        node = container["node"]
+    def _remove_container(self, container: ContainerItem) -> None:
+        node = self.get_container_node(container)
         parent = node.parent()
         node.destroy()
 

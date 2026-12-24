@@ -1,26 +1,28 @@
+from __future__ import annotations
+
 import os
 import platform
 import subprocess
 import hou
 
 from ayon_core.lib.vendor_bin_utils import find_executable
+from ayon_core.pipeline.load import ContainerItem, LoadError, LoadItem
+
 from ayon_houdini.api import plugin
 
 
-class ShowInUsdview(plugin.HoudiniLoader):
+class ShowInUsdview(plugin.HoudiniLoadPlugin):
     """Open USD file in usdview"""
 
     label = "Show in usdview"
     representations = {"*"}
     product_base_types = {"*"}
-    product_types = product_base_types
     extensions = {"usd", "usda", "usdlc", "usdnc", "abc"}
     order = 15
 
-    icon = "code-fork"
-    color = "white"
+    icon = {"type": "awesome-font", "name": "fa.code-fork", "color": "white"}
 
-    def load(self, context, name=None, namespace=None, data=None):
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
         from pathlib import Path
 
         if platform.system() == "Windows":
@@ -40,14 +42,14 @@ class ShowInUsdview(plugin.HoudiniLoader):
         # convert to resolved path so `subprocess` can take it
         usdview = str(Path(usdview).resolve().as_posix())
 
-        filepath = self.filepath_from_context(context)
+        filepath = self.filepath_from_context(item.context)
         filepath = os.path.normpath(filepath)
         filepath = filepath.replace("\\", "/")
 
         if not os.path.exists(filepath):
-            self.log.error("File does not exist: %s" % filepath)
-            return
+            raise LoadError(f"File does not exist: {filepath}")
 
         self.log.info("Start houdini variant of usdview...")
 
         subprocess.Popen([usdview, filepath, "--renderer", "GL"])
+        return []

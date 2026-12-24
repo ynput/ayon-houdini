@@ -1,3 +1,5 @@
+from ayon_core.pipeline.load import ContainerItem
+from ayon_core.pipeline.load.plugins import LegacyLoadPlugin
 from ayon_core.pipeline.workfile.workfile_template_builder import (
     LoadPlaceholderItem,
     PlaceholderLoadMixin,
@@ -29,18 +31,20 @@ class HoudiniPlaceholderLoadPlugin(
         # a Houdini scene with the real deal, including input/output
         # connections
         loader_name: str = placeholder_data["loader"]
-        loaders_by_name = self.builder.get_loaders_by_name()
-        loader = loaders_by_name[loader_name]
+        load_plugin = self.builder.get_load_context().get_plugin(loader_name)
+        if isinstance(load_plugin, LegacyLoadPlugin):
+            load_plugin = load_plugin.plugin_cls()
 
         # Allow Loader plug-ins to define what kind of placeholder node to
         # create so they are relevant to the node context that eventually
         # gets created by the loader.
-        if hasattr(loader, "create_load_placeholder_node"):
-            placeholder_node = loader().create_load_placeholder_node(
+        placeholder_node = None
+        if hasattr(load_plugin, "create_load_placeholder_node"):
+            placeholder_node = load_plugin.create_load_placeholder_node(
                 node_name,
                 placeholder_data
             )
-        else:
+        if placeholder_node is None:
             placeholder_node = self.create_placeholder_node(node_name)
 
         HoudiniCreator.customize_node_look(placeholder_node)
@@ -78,6 +82,10 @@ class HoudiniPlaceholderLoadPlugin(
 
     # Take control of loaded repre data
     def load_succeed(self, placeholder, container):
+        # Load plugins report a 'ContainerItem', legacy loaders their node
+        if isinstance(container, ContainerItem):
+            container = hou.node(container.scene_identifier)
+
         # Move the container to the placeholder and transfer connections
         placeholder_node = hou.node(placeholder.scene_identifier)
         target_context = placeholder_node.parent()

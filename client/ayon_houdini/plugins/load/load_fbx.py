@@ -1,97 +1,65 @@
 # -*- coding: utf-8 -*-
 """Fbx Loader for houdini. """
-import hou
+from __future__ import annotations
 
-from ayon_houdini.api import (
-    pipeline,
-    plugin,
-    lib
+import hou
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadError,
+    LoadItem,
+    RepresentationContext,
 )
 
+from ayon_houdini.api import plugin
 
-class FbxLoader(plugin.HoudiniLoader):
+
+class FbxLoader(plugin.HoudiniLoadPlugin):
     """Load fbx files. """
 
     label = "Load FBX"
-    icon = "code-fork"
-    color = "orange"
-
     order = -10
 
     product_base_types = {"*"}
-    product_types = product_base_types
     representations = {"*"}
     extensions = {"fbx"}
 
-    def load(self, context, name=None, namespace=None, data=None):
+    placeholder_category = "Object"
+    placeholder_network = "/obj"
+
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
         # get file path from context
         file_path = self.filepath_from_context(context)
         file_path = file_path.replace("\\", "/")
 
         # get necessary data
-        namespace, node_name = self.get_node_name(context, name, namespace)
+        namespace, node_name = self.get_node_name(item)
 
         # create load tree
-        nodes = self.create_load_node_tree(file_path, node_name, name)
-
-        self[:] = nodes
-
-        # Call containerise function which does some automations for you
-        #  like moving created nodes to the AYON_CONTAINERS subnetwork
-        containerised_nodes = pipeline.containerise(
-            node_name,
-            namespace,
-            nodes,
-            context,
-            self.__class__.__name__,
-            suffix="",
+        nodes = self.create_load_node_tree(
+            file_path, node_name, context.product_name
         )
 
-        return containerised_nodes
+        # Moves the created nodes to the AYON_CONTAINERS subnetwork
+        return [self.containerise(item, node_name, namespace, nodes)]
 
-    def update(self, container, context):
-        node = container["node"]
-        try:
-            file_node = next(
-                n for n in node.children() if n.type().name() == "file"
-            )
-        except StopIteration:
-            self.log.error("Could not find node of type `file`")
-            return
+    def _update_container(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
+        node = self.get_container_node(container)
+        file_node = next(
+            (n for n in node.children() if n.type().name() == "file"),
+            None
+        )
+        if file_node is None:
+            raise LoadError("Could not find node of type `file`")
 
         # Update the file path from representation
         file_path = self.filepath_from_context(context)
         file_path = file_path.replace("\\", "/")
 
         file_node.setParms({"file": file_path})
-
-        # Update attribute
-        node.setParms({"representation": context["representation"]["id"]})
-        lib.imprint(
-            node,
-            {"project_name": context["project"]["name"]},
-            update=True
-        )
-
-    def remove(self, container):
-        node = container["node"]
-        node.destroy()
-
-    def switch(self, container, context):
-        self.update(container, context)
-
-    def get_node_name(self, context, name=None, namespace=None):
-        """Define node name."""
-
-        if not namespace:
-            namespace = context["folder"]["name"]
-
-        if namespace:
-            node_name = "{}_{}".format(namespace, name)
-        else:
-            node_name = name
-
-        return namespace, node_name
+        self.set_container_representation(node, context)
 
     def create_load_node_tree(self, file_path, node_name, product_name):
         """Create Load network.
@@ -141,18 +109,3 @@ class FbxLoader(plugin.HoudiniLoader):
 
         # Return all the nodes
         return [parent_node, file_node, attribdelete, null]
-
-    def create_load_placeholder_node(
-        self, node_name: str, placeholder_data: dict
-    ) -> hou.Node:
-        """Define how to create a placeholder node for this loader for the
-        Workfile Template Builder system."""
-        # Create node
-        network = lib.find_active_network(
-            category=hou.objNodeTypeCategory(),
-            default="/obj"
-        )
-        node = network.createNode("null", node_name=node_name)
-        node.moveToGoodPosition()
-        return node
-

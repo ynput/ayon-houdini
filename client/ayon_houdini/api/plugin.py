@@ -1,8 +1,12 @@
 # -*- coding: utf-8 -*-
 """Houdini specific AYON/Pyblish plugin definitions."""
+from __future__ import annotations
+
+import collections
+import contextlib
 import os
 import re
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 import hou
 
@@ -12,18 +16,28 @@ from ayon_core.pipeline import (
     CreatorError,
     Creator,
     CreatedInstance,
+    AYON_CONTAINER_ID,
     AYON_INSTANCE_ID,
     AVALON_INSTANCE_ID,
     load,
     publish,
 )
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadError,
+    LoadItem,
+    LoadPlugin,
+    RepresentationContext,
+)
 from ayon_core.lib import BoolDef
 from ayon_core.pipeline.staging_dir import StagingDir
 
+from . import pipeline
 from .lib import (
     imprint, read_parameters, lsattr, render_rop,
     add_self_publish_button,
     expand_houdini_string,
+    find_active_network,
 )
 from .usd import get_ayon_entity_uri_from_representation_context
 
@@ -538,8 +552,73 @@ class RenderLegacyProductTypeCreator(HoudiniCreator):
     product_type = "render"
 
 
+def get_collapsible_vars() -> Dict[str, str]:
+    """Return which variables keys may be collapsed to if path starts with
+    the values."""
+    collapsible_vars = {}
+    for key, value in os.environ.items():
+        if key.startswith("AYON_PROJECT_ROOT_"):
+            if not value:
+                continue
+            collapsible_vars[key] = value.replace("\\", "/")
+
+    # Sort by length to ensure that the longest matching key is first
+    # so that the nearest matching root is used
+    return {
+        key: value
+        for key, value
+        in sorted(collapsible_vars.items(),
+                  key=lambda x: len(x[1]),
+                  reverse=True)
+    }
+
+
+def collapse_path_to_root_vars(path: str) -> str:
+    """Replace the project root the path starts with by its variable.
+
+    For example 'C:/root/project/file' becomes
+        '$AYON_PROJECT_ROOT_WORK/project/file'.
+    """
+    match_path = path.replace("\\", "/")
+    for key, value in get_collapsible_vars().items():
+        if match_path.startswith(value):
+            # Replace start of string with the key
+            return f"${key}" + path[len(value):]
+    return path
+
+
+def replace_with_frame_token(filepath: str) -> str:
+    """Replace with frame token
+
+    Replace the frame number within a filepath with
+    $F token followed by the correct frame padding.
+
+    Args:
+        filepath (str): file path to convert.
+    """
+
+    folder, filename = os.path.split(filepath)
+
+    # Assume the frame number is always the last digit
+    pattern = re.compile(r"""
+        (.*)                 # All before last frame separator (greedy)
+        ([._])               # Literal dot / underscore before frame number
+        (\d+)                # the frame number
+        (\.[^.]+(?:\..+)*)$  # extension (one or more dot segments)
+    """, re.VERBOSE)
+    match = pattern.match(filename)
+    head, sep, frame, tail = match.groups()
+    padding = len(frame)
+
+    filename = f"{head}{sep}$F{padding}{tail}"
+    return os.path.join(folder, filename)
+
+
 class HoudiniLoader(load.LoaderPlugin):
-    """Base class for Houdini load plugins."""
+    """Base class for Houdini loaders of the legacy load API.
+
+    Load plugins of this add-on use 'HoudiniLoadPlugin'.
+    """
 
     hosts = ["houdini"]
     settings_category = SETTINGS_CATEGORY
@@ -559,24 +638,7 @@ class HoudiniLoader(load.LoaderPlugin):
 
     @classmethod
     def _get_collapsible_vars(cls) -> Dict[str, str]:
-        """Return which variables keys may be collapsed to if path starts with
-        the values."""
-        collapsible_vars = {}
-        for key, value in os.environ.items():
-            if key.startswith("AYON_PROJECT_ROOT_"):
-                if not value:
-                    continue
-                collapsible_vars[key] = value.replace("\\", "/")
-
-        # Sort by length to ensure that the longest matching key is first
-        # so that the nearest matching root is used
-        return {
-            key: value
-            for key, value
-            in sorted(collapsible_vars.items(),
-                      key=lambda x: len(x[1]),
-                      reverse=True)
-        }
+        return get_collapsible_vars()
 
     @classmethod
     def filepath_from_context(cls, context):
@@ -587,43 +649,13 @@ class HoudiniLoader(load.LoaderPlugin):
 
         # Remap project roots to the collapsible path variables
         if cls.collapse_paths_to_root_vars:
-            collapsible_vars = cls._get_collapsible_vars()
-            if collapsible_vars:
-                match_path = path.replace("\\", "/")
-                for key, value in collapsible_vars.items():
-                    if match_path.startswith(value):
-                        # Replace start of string with the key
-                        path = f"${key}" + path[len(value):]
-                        break
+            path = collapse_path_to_root_vars(path)
 
         return path
 
     @staticmethod
     def replace_with_frame_token(filepath):
-        """Replace with frame token
-
-        Replace the frame number within a filepath with
-        $F token followed by the correct frame padding.
-
-        Args:
-            filepath (str): file path to convert.
-        """
-
-        folder, filename = os.path.split(filepath)
-
-        # Assume the frame number is always the last digit
-        pattern = re.compile(r"""
-            (.*)                 # All before last frame separator (greedy)
-            ([._])               # Literal dot / underscore before frame number
-            (\d+)                # the frame number
-            (\.[^.]+(?:\..+)*)$  # extension (one or more dot segments)
-        """, re.VERBOSE)
-        match = pattern.match(filename)
-        head, sep, frame, tail = match.groups()
-        padding = len(frame)
-
-        filename = f"{head}{sep}$F{padding}{tail}"
-        return os.path.join(folder, filename)
+        return replace_with_frame_token(filepath)
 
     def format_path(self, context):
         """Format file path correctly for single file or file sequence.
@@ -644,6 +676,242 @@ class HoudiniLoader(load.LoaderPlugin):
         path = os.path.normpath(path)
         path = path.replace("\\", "/")
         return path
+
+
+class HoudiniLoadPlugin(LoadPlugin):
+    """Base class for Houdini load plugins.
+
+    A container is a node with the container parameters, its path is the
+        scene identifier of the container. The scene's containers are
+        listed once for all plugins, see 'collect_containers'. Each
+        operation is one undo group, see 'operation_scope'.
+
+    Attributes:
+        placeholder_category (str | None): Name of the node type category to
+            create the load placeholder of the workfile template builder in.
+            A 'null' in /out is used when not set.
+        placeholder_network (str | None): Network for the load placeholder
+            when no network editor shows a network of that category.
+
+    """
+    skip_discovery = True
+    settings_category = SETTINGS_CATEGORY
+    icon = {"type": "awesome-font", "name": "fa.code-fork", "color": "orange"}
+
+    use_ayon_entity_uri = False
+    collapse_paths_to_root_vars = False
+
+    placeholder_category: Optional[str] = None
+    placeholder_network: Optional[str] = None
+
+    def collect_containers(self) -> list[ContainerItem]:
+        data = self.load_context.collection_shared_data
+        records_by_loader = data.get("houdini_containers")
+        if records_by_loader is None:
+            records_by_loader = collections.defaultdict(list)
+            for record in pipeline.ls():
+                records_by_loader[record.get("loader")].append(record)
+            data["houdini_containers"] = records_by_loader
+        return [
+            self.container_from_record(record)
+            for record in records_by_loader.get(self.identifier, [])
+        ]
+
+    @contextlib.contextmanager
+    def operation_scope(self, operation: str):
+        with hou.undos.group(f"AYON {operation}"):
+            yield
+
+    def container_from_record(self, record: dict[str, Any]) -> ContainerItem:
+        """Container of a node, as 'pipeline.parse_container' reads it.
+
+        The record is kept as 'host_record' for inventory actions.
+        """
+        return ContainerItem(
+            load_plugin_identifier=self.identifier,
+            scene_identifier=record["objectName"],
+            project_name=(
+                record.get("project_name")
+                or self.load_context.get_project_name()
+            ),
+            representation_id=record["representation"],
+            label=record["node"].name(),
+            namespace=record["namespace"],
+            transient_data={"host_record": record},
+        )
+
+    def apply_settings(self, project_settings: dict[str, Any]) -> None:
+        self.collapse_paths_to_root_vars = (
+            project_settings["houdini"]["load"]
+            .get("collapse_path_to_project_root_vars", False)
+        )
+        super().apply_settings(project_settings)
+
+    def filepath_from_context(self, context: RepresentationContext) -> str:
+        if self.use_ayon_entity_uri:
+            return get_ayon_entity_uri_from_representation_context(
+                context.to_legacy_dict()
+            )
+
+        path = super().filepath_from_context(context)
+        if self.collapse_paths_to_root_vars:
+            path = collapse_path_to_root_vars(path)
+        return path
+
+    def format_path(self, context: RepresentationContext) -> str:
+        """File path with forward slashes and '$F' for frame sequences."""
+        path = self.filepath_from_context(context)
+        if context.representation_entity["context"].get("frame"):
+            path = replace_with_frame_token(path)
+        return os.path.normpath(path).replace("\\", "/")
+
+    def get_node_name(self, item: LoadItem) -> tuple[str, str]:
+        """Namespace and node name for a representation to load.
+
+        The namespace is the folder name, or the 'namespace' option when
+            set by code, e.g. by a layout naming its elements. The option is
+            not one of 'get_options', it isn't offered to artists.
+
+        Returns:
+            tuple[str, str]: Namespace and node name.
+
+        """
+        namespace = (
+            item.options.get("namespace")
+            or item.context.folder_entity["name"]
+        )
+        return namespace, f"{namespace}_{item.context.product_name}"
+
+    def containerise(
+        self,
+        item: LoadItem,
+        name: str,
+        namespace: str,
+        nodes: list[hou.OpNode],
+    ) -> ContainerItem:
+        """Move 'nodes[0]' into AYON_CONTAINERS as container of the plugin.
+
+        Returns:
+            ContainerItem: Container of the moved node.
+
+        """
+        node = pipeline.containerise(
+            name,
+            namespace,
+            nodes,
+            item.context.to_legacy_dict(),
+            self.identifier,
+            suffix="",
+        )
+        return self._get_container_item(
+            node, self._get_container_data(item.context, name, namespace)
+        )
+
+    def imprint_container(
+        self,
+        node: hou.OpNode,
+        item: LoadItem,
+        name: str,
+        namespace: str,
+        folder: str = "Extra",
+    ) -> ContainerItem:
+        """Make a node a container of the plugin where it is.
+
+        Returns:
+            ContainerItem: Container of the node.
+
+        """
+        data = self._get_container_data(item.context, name, namespace)
+        imprint(node, data, folder=folder)
+        return self._get_container_item(node, data)
+
+    def get_hda_container_item(
+        self, node: hou.OpNode, item: LoadItem
+    ) -> ContainerItem:
+        """Container of an AYON loader HDA, e.g. 'ayon::generic_loader'.
+
+        The HDA has the container parameters. Its representation id is an
+            expression resolved on the server, the context the node was set
+            to is used instead.
+
+        Returns:
+            ContainerItem: Container of the node.
+
+        """
+        return self._get_container_item(
+            node,
+            self._get_container_data(item.context, node.name(), node.path()),
+        )
+
+    def get_container_node(self, container: ContainerItem) -> hou.OpNode:
+        node = hou.node(container.scene_identifier)
+        if node is None:
+            raise LoadError(
+                f"Container node '{container.scene_identifier}' not found"
+            )
+        return node
+
+    def set_container_representation(
+        self, node: hou.OpNode, context: RepresentationContext
+    ) -> None:
+        """Store the representation a container was updated to."""
+        node.setParms({"representation": context.representation_id})
+        imprint(node, {"project_name": context.project_name}, update=True)
+
+    def _remove_container(self, container: ContainerItem) -> None:
+        self.get_container_node(container).destroy()
+
+    def create_load_placeholder_node(
+        self, node_name: str, placeholder_data: dict[str, Any]
+    ) -> Optional[hou.OpNode]:
+        """Placeholder node of the workfile template builder.
+
+        A 'null' in the network the plugin loads into, so the loaded node
+            can take its place and connections.
+
+        Returns:
+            Optional[hou.OpNode]: Placeholder node, None when the plugin
+                has no 'placeholder_category'.
+
+        """
+        if self.placeholder_category is None:
+            return None
+        category = hou.nodeTypeCategories()[self.placeholder_category]
+        network = find_active_network(
+            category=category, default=self.placeholder_network
+        )
+        if network is None and category == hou.sopNodeTypeCategory():
+            network = hou.node("/obj").createNode("geo", "geo1")
+        node = network.createNode("null", node_name=node_name)
+        node.moveToGoodPosition()
+        return node
+
+    def _get_container_data(
+        self, context: RepresentationContext, name: str, namespace: str
+    ) -> dict[str, Any]:
+        return {
+            "schema": "ayon:container-3.0",
+            "id": AYON_CONTAINER_ID,
+            "name": name,
+            "namespace": namespace,
+            "loader": self.identifier,
+            "representation": context.representation_id,
+            "project_name": context.project_name,
+        }
+
+    def _get_container_item(
+        self, node: hou.OpNode, data: dict[str, Any]
+    ) -> ContainerItem:
+        """Container of a node with the container data.
+
+        The same container 'collect_containers' lists, without reading the
+            parameters back.
+        """
+        record = dict(data)
+        record["objectName"] = node.path()
+        record["node"] = node
+        return self.container_from_record(record)
+
 
 class HoudiniInstancePlugin(pyblish.api.InstancePlugin):
     """Base class for Houdini instance publish plugins."""

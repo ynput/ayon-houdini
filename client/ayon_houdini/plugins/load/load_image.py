@@ -1,10 +1,15 @@
-import hou
+from __future__ import annotations
 
-from ayon_core.pipeline import AYON_CONTAINER_ID
+import hou
+from ayon_core.pipeline.load import (
+    ContainerItem,
+    LoadItem,
+    RepresentationContext,
+)
+
 from ayon_houdini.api import (
     pipeline,
     plugin,
-    lib
 )
 
 
@@ -26,7 +31,7 @@ def get_image_ayon_container():
     return image_container
 
 
-class ImageLoader(plugin.HoudiniLoader):
+class ImageLoader(plugin.HoudiniLoadPlugin):
     """Load images into COP2"""
 
     product_base_types = {
@@ -37,67 +42,48 @@ class ImageLoader(plugin.HoudiniLoader):
         "image",
         "online",
     }
-    product_types = product_base_types
     label = "Load Image (COP2)"
     representations = {"*"}
     order = -9
 
-    icon = "code-fork"
-    color = "orange"
+    placeholder_category = "Cop2"
+    placeholder_network = "/img/copnet1"
 
-    def load(self, context, name=None, namespace=None, data=None):
+    def _load_representation(self, item: LoadItem) -> list[ContainerItem]:
+        context = item.context
         # Get the root node
         parent = get_image_ayon_container()
 
-        # Define node name
-        namespace = namespace if namespace else context["folder"]["name"]
-        node_name = "{}_{}".format(namespace, name) if namespace else name
+        namespace, node_name = self.get_node_name(item)
 
         node = parent.createNode("file", node_name=node_name)
         node.moveToGoodPosition()
 
         parms = {"filename1": self.format_path(context)}
-        parms.update(self.get_colorspace_parms(context["representation"]))
+        parms.update(
+            self.get_colorspace_parms(context.representation_entity)
+        )
 
         node.setParms(parms)
-
-        # Imprint it manually
-        data = {
-            "schema": "ayon:container-3.0",
-            "id": AYON_CONTAINER_ID,
-            "name": node_name,
-            "namespace": namespace,
-            "loader": str(self.__class__.__name__),
-            "representation": context["representation"]["id"],
-            "project_name": context["project"]["name"],
-        }
 
         # todo: add folder="AYON"
-        lib.imprint(node, data)
+        return [self.imprint_container(node, item, node_name, namespace)]
 
-        return node
-
-    def update(self, container, context):
-        repre_entity = context["representation"]
-        node = container["node"]
+    def _update_container(
+        self, container: ContainerItem, context: RepresentationContext
+    ) -> None:
+        node = self.get_container_node(container)
 
         # Update the file path
-        parms = {
-            "filename1": self.format_path(context),
-            "representation": repre_entity["id"]
-        }
-        lib.imprint(
-            node,
-            {"project_name": context["project"]["name"]},
-            update=True
+        parms = {"filename1": self.format_path(context)}
+        parms.update(
+            self.get_colorspace_parms(context.representation_entity)
         )
-        parms.update(self.get_colorspace_parms(repre_entity))
-
-        # Update attributes
         node.setParms(parms)
+        self.set_container_representation(node, context)
 
-    def remove(self, container):
-        node = container["node"]
+    def _remove_container(self, container: ContainerItem) -> None:
+        node = self.get_container_node(container)
 
         # Let's clean up the IMAGES COP2 network
         # if it ends up being empty and we deleted
@@ -140,20 +126,3 @@ class ImageLoader(plugin.HoudiniLoader):
             }
 
         return {}
-
-    def switch(self, container, representation):
-        self.update(container, representation)
-
-    def create_load_placeholder_node(
-        self, node_name: str, placeholder_data: dict
-    ) -> hou.Node:
-        """Define how to create a placeholder node for this loader for the
-        Workfile Template Builder system."""
-        # Create node
-        network = lib.find_active_network(
-            category=hou.cop2NodeTypeCategory(),
-            default="/img/copnet1"
-        )
-        node = network.createNode("null", node_name=node_name)
-        node.moveToGoodPosition()
-        return node
