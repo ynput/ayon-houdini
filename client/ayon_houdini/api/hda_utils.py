@@ -4,7 +4,8 @@ from __future__ import annotations
 import os
 import re
 import uuid
-from typing import List, Union
+from collections import defaultdict
+from typing import Iterable, List, Union
 
 import hou
 from qtpy import QtCore, QtWidgets, QtGui
@@ -26,6 +27,7 @@ from ayon_core.pipeline.context_tools import (
 from ayon_core.pipeline.entity_uri import construct_ayon_entity_uri
 from ayon_core.pipeline.load import (
     get_representation_context,
+    get_representation_contexts,
     get_representation_path_from_context,
 )
 from ayon_core.style import load_stylesheet
@@ -497,28 +499,43 @@ def get_node_expected_representation_id(node) -> str:
     )
 
 
-def _resolve_entity_uri(entity_uri: str, resolve_roots: bool = False):
-    """Resolve AYON entity URI to a single entity context"""
+def _resolve_entity_uris(
+    entity_uris: Iterable[str], resolve_roots: bool = False
+) -> list[dict]:
+    """Resolve multiple AYON entity URIs with a single request.
+
+    Returns:
+        list[dict]: Resolved data for each URI, in the order of the URIs.
+            Has an `error` if the URI could not be resolved and the matching
+            `entities` otherwise.
+
+    """
+    entity_uris = list(entity_uris)
     response = ayon_api.post(
         "resolve",
         resolveRoots=resolve_roots,
-        uris=[entity_uri]
+        uris=entity_uris
     )
     # Raise if endpoint failed
     if response.status_code != 200:
         raise RuntimeError(
-            f"Unable to resolve AYON entity URI "
-            f"'{entity_uri}': {response.text}"
+            f"Unable to resolve AYON entity URIs "
+            f"{entity_uris}: {response.text}"
         )
+    return response.data
+
+
+def _resolve_entity_uri(entity_uri: str, resolve_roots: bool = False):
+    """Resolve AYON entity URI to a single entity context"""
+    data = _resolve_entity_uris([entity_uri], resolve_roots)[0]
 
     # Raise error if the response contains error information
-    data = response.data[0]
     error = data.get("error")
     if error:
         raise RuntimeError(error)
 
     # We require an entity response, otherwise we will error if none matched
-    return response.data[0]["entities"]
+    return data["entities"]
 
 
 def get_representation_id(
@@ -1113,6 +1130,89 @@ def expression_get_representation_path() -> str:
         path = _get_representation_path(project_name, repre_id)
     cache[hash_value] = path
     return hou.text.expandString(path)
+
+
+def cache_loader_expressions() -> None:
+    """Cache the expression results of all loader HDAs in the scene.
+
+    The expressions resolve their own node only, with multiple requests per
+    node. This resolves all nodes together, so that the expressions find
+    their result in the cache.
+
+    Do not call this from an expression. Evaluating parms of other nodes in
+    an expression makes the node depend on them, so all loaders would recook
+    when one of them changes.
+
+    """
+    uris_by_key = {}
+    nodes_by_key = defaultdict(list)
+    for node in _get_loader_nodes():
+        key = tuple(node.evalParm(name) for name in (
+            "project_name",
+            "folder_path",
+            "product_name",
+            "version",
+            "representation_name",
+        ))
+        # Nodes that are not fully filled in do not resolve to anything
+        if not all(key):
+            continue
+
+        try:
+            uris_by_key[key] = _construct_ayon_entity_uri_str(*key)
+        except ValueError:
+            # Ignore invalid parameters
+            continue
+        nodes_by_key[key].append(node)
+
+    if not uris_by_key:
+        return
+
+    repre_ids_cache = get_session_cache().setdefault("representation_ids", {})
+    resolved = _resolve_entity_uris(uris_by_key.values())
+    for key, data in zip(uris_by_key, resolved):
+        entities = data["entities"]
+        repre_ids_cache[key] = (
+            entities[0]["representationId"] if len(entities) == 1 else ""
+        )
+
+    # Nodes may override the representation id, so use the evaluated value
+    keys_by_repre_id_by_project = defaultdict(lambda: defaultdict(set))
+    for key, nodes in nodes_by_key.items():
+        for node in nodes:
+            repre_id = node.evalParm("representation")
+            if (
+                not node.evalParm("use_ayon_entity_uri")
+                and is_valid_uuid(repre_id)
+            ):
+                keys_by_repre_id_by_project[key[0]][repre_id].add(key)
+
+    paths_cache = get_session_cache().setdefault("representation_path", {})
+    for project_name, keys_by_repre_id in keys_by_repre_id_by_project.items():
+        contexts = get_representation_contexts(
+            project_name,
+            get_representations(
+                project_name,
+                representation_ids=set(keys_by_repre_id),
+                active=None,
+            )
+        )
+        for repre_id, context in contexts.items():
+            path = get_filepath_from_context(context)
+            for key in keys_by_repre_id[repre_id]:
+                paths_cache[(*key, False)] = path
+
+
+def _get_loader_nodes() -> list[hou.OpNode]:
+    """Return the nodes of all AYON loader HDAs in the scene."""
+    return [
+        node
+        for category in hou.nodeTypeCategories().values()
+        for name, node_type in category.nodeTypes().items()
+        if name.startswith("ayon::")
+        for node in node_type.instances()
+        if node.parm("representation_name")
+    ]
 
 
 # endregion
