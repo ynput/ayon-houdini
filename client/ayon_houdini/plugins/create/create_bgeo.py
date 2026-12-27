@@ -61,6 +61,8 @@ class CreateBGEO(plugin.HoudiniCreator):
 
         instance_node.setParms(parms)
 
+        return instance
+
     def set_node_staging_dir(
             self, node, staging_dir, instance, pre_create_data):
         node.parm("sopoutput").set(f"{staging_dir}/$OS.$F4.{pre_create_data['bgeo_type']}")
