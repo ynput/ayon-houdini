@@ -66,6 +66,8 @@ class CreateUSD(plugin.HoudiniCreator):
         ]
         self.lock_parameters(instance_node, to_lock)
 
+        return instance
+
     def _confirm_selection(self, selected_nodes) -> bool:
         """Ask the user whether to continue when selection is not a LOP node.
 

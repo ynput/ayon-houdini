@@ -51,6 +51,8 @@ class CreateCopernicusROP(plugin.HoudiniCreator):
         instance_node.parm("f1").setExpression("$FSTART")
         instance_node.parm("f2").setExpression("$FEND")
 
+        return instance
+
     def set_node_staging_dir(
             self, node, staging_dir, instance, pre_create_data):
         node.parm("copoutput").set(f"{staging_dir}/$OS.$F4{self.ext}")
