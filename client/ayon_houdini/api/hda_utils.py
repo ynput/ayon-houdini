@@ -1144,6 +1144,7 @@ def cache_loader_expressions() -> None:
     when one of them changes.
 
     """
+    repre_ids_cache = get_session_cache().setdefault("representation_ids", {})
     uris_by_key = {}
     nodes_by_key = defaultdict(list)
     for node in _get_loader_nodes():
@@ -1158,6 +1159,10 @@ def cache_loader_expressions() -> None:
         if not all(key):
             continue
 
+        # Keep earlier results, like the expressions do
+        if key in repre_ids_cache:
+            continue
+
         try:
             uris_by_key[key] = _construct_ayon_entity_uri_str(*key)
         except ValueError:
@@ -1168,7 +1173,6 @@ def cache_loader_expressions() -> None:
     if not uris_by_key:
         return
 
-    repre_ids_cache = get_session_cache().setdefault("representation_ids", {})
     resolved = _resolve_entity_uris(uris_by_key.values())
     for key, data in zip(uris_by_key, resolved):
         entities = data["entities"]
