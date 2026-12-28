@@ -515,6 +515,10 @@ def _show_outdated_content_popup():
 
 
 def on_open():
+    # Local import because 'hda_utils' imports from this package
+    from ayon_houdini.api import hda_utils
+
+    hda_utils.cache_loader_expressions()
 
     if not hou.isUIAvailable():
         log.debug("Batch mode detected, ignoring `on_open` callbacks..")
