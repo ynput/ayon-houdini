@@ -1,6 +1,30 @@
+import logging
+
+from ayon_core.pipeline.context_tools import get_current_project_settings
 from ayon_houdini.api.lib import remove_all_thumbnails
+
+log = logging.getLogger("ayon_houdini.lop_import")
 
 
 # Clear thumbnails
 node = kwargs["node"]
 remove_all_thumbnails(node)
+
+# Get attribute defaults from settings
+try:
+    settings = get_current_project_settings()
+except Exception:
+    log.warning(
+        "Failed to fetch project settings for '%s'; "
+        "leaving 'use_ayon_entity_uri' at default.",
+        node.path(),
+        exc_info=True,
+    )
+else:
+    load_settings = (
+        settings.get("houdini", {})
+        .get("load", {})
+        .get("LOPLoadAssetLoader", {})
+    )
+    use_ayon_entity_uri = load_settings.get("use_ayon_entity_uri", False)
+    node.parm("use_ayon_entity_uri").set(use_ayon_entity_uri)
